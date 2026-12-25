@@ -1,0 +1,23 @@
+{
+  "schema": 2,
+  "id": "lulu",
+  "name": {
+    "zh-CN": "噜噜",
+    "en": "Lulu"
+  },
+  "builtin": true,
+  "credit": "形象与官方素材：原版「水豚噜噜」表情包透明抠图（公开微信表情素材）",
+  "source": {
+    "idle": "原版表情包：站立握拳（去除白底后归一化为 512×512 透明 PNG）",
+    "play": "原版表情包：抱着西瓜吃（去除白底后归一化）",
+    "sleep": "原版表情包：瘫坐休息（去除白底后归一化，叠加 Zzz 动画）",
+    "happy": "原版表情包：仰头大笑（去除白底后归一化）"
+  },
+  "note": "内置默认形象；3D 造型由本模组 pet3d/lulu-model.js 程序化生成，2D 为四态透明回退图。",
+  "assets": {
+    "idle": "idle.png",
+    "play": "play.png",
+    "sleep": "sleep.png",
+    "happy": "happy.png"
+  }
+}
