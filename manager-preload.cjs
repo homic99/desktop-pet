@@ -9,8 +9,8 @@ const invoke = (channel, ...args) => ipcRenderer.invoke(channel, ...args);
 contextBridge.exposeInMainWorld('desktopPetManager', {
   list: () => invoke('manager:list'),
   saveSettings: (patch) => invoke('manager:save-settings', patch && typeof patch === 'object' ? patch : {}),
+  resetSettings: () => invoke('manager:reset-settings'),
   importSingle: () => invoke('manager:import-single'),
-  copyBuiltin: (id) => invoke('manager:copy-builtin', String(id || '')),
   copyCustom: (id) => invoke('manager:copy-custom', String(id || '')),
   rename: (id, name) => invoke('manager:rename', { id: String(id || ''), name: String(name || '') }),
   replaceSingle: (id) => invoke('manager:replace-single', String(id || '')),

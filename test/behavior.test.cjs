@@ -17,7 +17,7 @@ function advance(core, from, to, step = 0.05) {
   return pose;
 }
 
-test('行为导演在未开启 autonomous 时完全不自动触发动作（小核与旧路径不受影响）', () => {
+test('行为导演在未开启 autonomous 时完全不自动触发动作（旧路径不受影响）', () => {
   const director = behavior.createBehaviorDirector({ rng: idle, autonomy: false });
   let sawAction = false;
   for (let i = 0; i < 1200; i += 1) {
@@ -196,14 +196,14 @@ test('anim-core：噜噜待机与听歌都会自主活动，听歌保留摇摆�
   const eating = core.update(0.05, pose.time + 18.1);
   assert.equal(eating.action && eating.action.name, 'eat');
 
-  const xiaoheLike = anim.createAnimCore({ rng: idle });
-  xiaoheLike.setVisual('idle');
-  let xiaoheAction = false;
+  const plain = anim.createAnimCore({ rng: idle });
+  plain.setVisual('idle');
+  let plainAction = false;
   for (let i = 0; i < 400; i += 1) {
-    const next = xiaoheLike.update(0.05, i * 0.05);
-    if (next.action) xiaoheAction = true;
+    const next = plain.update(0.05, i * 0.05);
+    if (next.action) plainAction = true;
   }
-  assert.equal(xiaoheAction, false, '未开启 autonomy 时不应有自主行为（小核与旧测试不受影响）');
+  assert.equal(plainAction, false, '未开启 autonomy 时不应有自主行为');
 });
 
 test('行为与渲染源码接入：行为模块顺序、气泡回调、互动与散步入口、样式', () => {

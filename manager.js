@@ -58,6 +58,7 @@
     lyricColorText: document.getElementById('lyricColorText'),
     lyricColorSwatches: document.getElementById('lyricColorSwatches'),
     importSingleBtn: document.getElementById('importSingleBtn'),
+    resetSettingsBtn: document.getElementById('resetSettingsBtn'),
     openFolderBtn: document.getElementById('openFolderBtn'),
     closeBtn: document.getElementById('closeBtn'),
     skinCount: document.getElementById('skinCount'),
@@ -83,11 +84,13 @@
 
   const store = {
     skins: [],
-    activeSkin: 'xiaohe',
+    activeSkin: 'lulu',
     selectedId: '',
     busy: false,
     confirmDeleteId: null,
     confirmTimer: null,
+    confirmReset: false,
+    confirmResetTimer: null,
     config: null,
     activeTab: 'settings',
     saveSeq: 0,
@@ -133,6 +136,48 @@
       els.deleteBtn.textContent = '删除';
     }
     if (els.deleteHint) els.deleteHint.textContent = '';
+  }
+
+  function resetSettingsConfirm() {
+    if (store.confirmResetTimer) {
+      clearTimeout(store.confirmResetTimer);
+      store.confirmResetTimer = null;
+    }
+    store.confirmReset = false;
+    if (els.resetSettingsBtn) {
+      els.resetSettingsBtn.classList.remove('btn-danger', 'confirming');
+      els.resetSettingsBtn.classList.add('btn-ghost');
+      els.resetSettingsBtn.textContent = '恢复默认';
+    }
+  }
+
+  async function handleResetSettings() {
+    if (!els.resetSettingsBtn) return;
+    if (store.busy) return;
+    if (!store.confirmReset) {
+      store.confirmReset = true;
+      els.resetSettingsBtn.classList.remove('btn-ghost');
+      els.resetSettingsBtn.classList.add('btn-danger', 'confirming');
+      els.resetSettingsBtn.textContent = '再点一次确认恢复';
+      store.confirmResetTimer = setTimeout(resetSettingsConfirm, 4000);
+      return;
+    }
+    resetSettingsConfirm();
+    await perform(async () => {
+      // 先等已排队的设置保存结束，再整体恢复默认，避免旧响应把默认值改回去。
+      try {
+        await store.saveChain;
+      } catch {
+        // 等待失败不阻挡恢复默认
+      }
+      const result = await api.resetSettings();
+      store.pendingKeys.clear();
+      applyPayload(result, {
+        forceConfig: true,
+        toast: '已恢复默认设置（保留当前形象与窗口位置）',
+      });
+      return result;
+    });
   }
 
   async function perform(task) {
@@ -394,7 +439,7 @@
       return false;
     }
     const nextSkins = Array.isArray(response.skins) ? response.skins : store.skins;
-    const nextActive = String(response.activeSkin || store.activeSkin || 'xiaohe');
+    const nextActive = String(response.activeSkin || store.activeSkin || 'lulu');
     const skinSignature = JSON.stringify({ active: nextActive, skins: nextSkins });
     const previousSkinSignature = JSON.stringify({ active: store.activeSkin, skins: store.skins });
     store.skins = nextSkins;
@@ -460,6 +505,9 @@
         img.addEventListener('error', () => thumb.classList.add('broken'));
         img.src = skin.previewUrl;
         thumb.appendChild(img);
+      } else if (skin.builtin) {
+        thumb.classList.add('placeholder-3d');
+        thumb.textContent = '3D';
       } else {
         thumb.classList.add('broken');
       }
@@ -480,13 +528,14 @@
       if (skin.builtin) {
         const builtin = document.createElement('span');
         builtin.className = 'mini-badge builtin';
-        builtin.textContent = '内置';
+        builtin.textContent = '内置 3D';
         meta.appendChild(builtin);
+      } else {
+        const mode = document.createElement('span');
+        mode.className = 'mini-badge';
+        mode.textContent = skin.mode === 'single' ? '单图' : '四态';
+        meta.appendChild(mode);
       }
-      const mode = document.createElement('span');
-      mode.className = 'mini-badge';
-      mode.textContent = skin.mode === 'single' ? '单图' : '四态';
-      meta.appendChild(mode);
       info.append(name, meta);
 
       const dot = document.createElement('span');
@@ -520,10 +569,10 @@
 
     const src = (skin.assets && (skin.assets[info.state] || skin.assets.idle)) || skin.previewUrl || '';
     const hasOwn = Boolean(skin.assets && skin.assets[info.state]);
-    const singleShare = !skin.builtin && skin.mode === 'single' && info.state !== 'idle';
+    const singleShare = skin.mode === 'single' && info.state !== 'idle';
     const preview = document.createElement('div');
     preview.className = 'state-preview checker';
-    if (!hasOwn && info.state !== 'idle' && !skin.builtin && !singleShare) preview.classList.add('fallback');
+    if (!hasOwn && info.state !== 'idle' && !singleShare) preview.classList.add('fallback');
     if (src) {
       const img = document.createElement('img');
       img.alt = `${skin.name} · ${info.label}`;
@@ -534,7 +583,7 @@
       img.src = src;
       preview.appendChild(img);
     }
-    if (!skin.builtin && !hasOwn) {
+    if (!hasOwn) {
       const badge = document.createElement('span');
       badge.className = 'state-fallback';
       badge.textContent = singleShare ? '单图共用' : '未设置 · 使用待机图';
@@ -546,9 +595,7 @@
     const file = document.createElement('span');
     file.className = 'state-file';
     const assetFile = skin.assetFiles && skin.assetFiles[info.state];
-    if (skin.builtin) {
-      file.textContent = assetFile || '内置 PNG';
-    } else if (assetFile) {
+    if (assetFile) {
       file.textContent = assetFile;
     } else {
       file.textContent = singleShare ? '单图共用' : '使用待机图';
@@ -586,10 +633,28 @@
   function renderEditorBody(skin) {
     els.editorBody.replaceChildren();
 
-    if (skin.builtin || skin.mode === 'states') {
+    if (skin.builtin) {
+      const banner = document.createElement('div');
+      banner.className = 'mode-banner builtin-3d-card';
+      const bannerText = document.createElement('div');
+      const pill = document.createElement('span');
+      pill.className = 'mode-pill';
+      pill.textContent = '实时 3D';
+      const title = document.createElement('h3');
+      title.textContent = '3D 噜噜形象';
+      const text = document.createElement('p');
+      text.textContent =
+        '由实时 3D 模型渲染：支持 10 套造型换装、黑胶唱片封面、摸摸头 / 喂橘子 / 泡澡、自主行为与桌面散步。WebGL 不可用时只会提示重试，不再回退 2D 图片。';
+      bannerText.append(pill, title, text);
+      banner.appendChild(bannerText);
+      els.editorBody.appendChild(banner);
+      return;
+    }
+
+    if (skin.mode === 'states') {
       const grid = document.createElement('div');
       grid.className = 'state-grid';
-      const editable = !skin.builtin && skin.mode === 'states';
+      const editable = true;
       for (const info of STATES) {
         grid.appendChild(createStateCard(skin, info, { editable }));
       }
@@ -648,11 +713,12 @@
     resetDeleteConfirm();
 
     els.previewShell.classList.remove('broken');
+    els.previewShell.classList.toggle('is-builtin-3d', Boolean(skin.builtin));
     if (skin.previewUrl) {
       els.previewArt.src = skin.previewUrl;
     } else {
       els.previewArt.removeAttribute('src');
-      els.previewShell.classList.add('broken');
+      if (!skin.builtin) els.previewShell.classList.add('broken');
     }
     els.activeRibbon.hidden = !skin.active;
 
@@ -661,11 +727,11 @@
     els.saveNameBtn.hidden = Boolean(skin.builtin);
 
     els.builtinBadge.hidden = !skin.builtin;
-    els.modeBadge.textContent = skin.mode === 'single' ? '单图模式' : '四态模式';
-    els.customIdBadge.textContent = skin.builtin ? '随模组打包' : skin.id;
+    els.modeBadge.textContent = skin.builtin ? '3D 实时形象' : skin.mode === 'single' ? '单图模式' : '四态模式';
+    els.customIdBadge.textContent = skin.builtin ? '随模组内置' : skin.id;
 
     if (skin.builtin) {
-      els.editorDesc.textContent = `${skin.name} 是随模组打包的内置默认形象。可以直接设为当前使用，也可以复制一份自定义形象后再改图。`;
+      els.editorDesc.textContent = `${skin.name} 是随模组内置的实时 3D 形象。可以直接设为当前形象；不再提供 2D 图片、复制或改图。`;
     } else if (skin.mode === 'single') {
       els.editorDesc.textContent =
         '单图模式：待机、听歌、休息、开心都显示这一张图，播放/点击的摇晃、Zzz、小爱心等效果会继续叠加。';
@@ -676,7 +742,8 @@
 
     els.activateBtn.disabled = Boolean(skin.active);
     els.activateBtn.textContent = skin.active ? '当前使用中' : '设为当前形象';
-    els.copyBtn.textContent = skin.builtin ? '复制为自定义' : '复制';
+    els.copyBtn.textContent = '复制';
+    els.copyBtn.hidden = Boolean(skin.builtin);
     els.deleteBtn.hidden = Boolean(skin.builtin);
     els.builtinNotice.hidden = !skin.builtin;
 
@@ -710,10 +777,8 @@
 
   async function handleCopy() {
     const skin = currentSkin();
-    if (!skin) return;
-    const result = await perform(() =>
-      skin.builtin ? api.copyBuiltin(skin.id) : api.copyCustom(skin.id),
-    );
+    if (!skin || skin.builtin) return;
+    const result = await perform(() => api.copyCustom(skin.id));
     if (!result) return;
     if (!applyPayload(result, { preferSelectedId: result.selectedId })) return;
     const created = store.skins.find((item) => item.id === result.selectedId);
@@ -1424,7 +1489,10 @@
     }
 
     els.importSingleBtn.addEventListener('click', handleImportSingle);
-    els.openFolderBtn.addEventListener('click', handleOpenFolder);
+    if (els.resetSettingsBtn) {
+    els.resetSettingsBtn.addEventListener('click', handleResetSettings);
+  }
+  els.openFolderBtn.addEventListener('click', handleOpenFolder);
     els.closeBtn.addEventListener('click', () => api.close());
     if (els.listeningRefreshBtn) {
       els.listeningRefreshBtn.addEventListener('click', () => {

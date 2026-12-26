@@ -115,12 +115,11 @@ test('自动轮换洗牌：一轮内遍历其余 9 套且不连续重复', () =>
   }
 });
 
-test('自动轮换顺延：睡眠 / 泡澡 / 拖拽 / 动作中 / 隐藏 / 非噜噜 3D 顺延，听歌可切', () => {
+test('自动轮换顺延：睡眠 / 泡澡 / 拖拽 / 动作中 / 隐藏 / 非内置 3D 形象顺延，听歌可切', () => {
   assert.equal(
     outfits.shouldDeferSwitch({
       visual: 'idle',
       skin: 'lulu',
-      lulu3d: true,
       dragging: false,
       bathing: false,
       actionActive: false,
@@ -128,38 +127,47 @@ test('自动轮换顺延：睡眠 / 泡澡 / 拖拽 / 动作中 / 隐藏 / 非�
     }),
     false,
   );
-  assert.equal(outfits.shouldDeferSwitch({ visual: 'play', skin: 'lulu', lulu3d: true }), false, '听歌时可以直接切');
-  assert.equal(outfits.shouldDeferSwitch({ visual: 'sleep', skin: 'lulu', lulu3d: true }), true);
-  assert.equal(outfits.shouldDeferSwitch({ visual: 'idle', bathing: true, skin: 'lulu', lulu3d: true }), true);
-  assert.equal(outfits.shouldDeferSwitch({ visual: 'idle', dragging: true, skin: 'lulu', lulu3d: true }), true);
-  assert.equal(outfits.shouldDeferSwitch({ visual: 'idle', actionActive: true, skin: 'lulu', lulu3d: true }), true);
-  assert.equal(outfits.shouldDeferSwitch({ visual: 'idle', hidden: true, skin: 'lulu', lulu3d: true }), true);
-  assert.equal(outfits.shouldDeferSwitch({ visual: 'idle', skin: 'xiaohe', lulu3d: true }), true);
-  assert.equal(outfits.shouldDeferSwitch({ visual: 'idle', skin: 'lulu', lulu3d: false }), true);
+  assert.equal(outfits.shouldDeferSwitch({ visual: 'play', skin: 'lulu' }), false, '听歌时可以直接切');
+  assert.equal(outfits.shouldDeferSwitch({ visual: 'sleep', skin: 'lulu' }), true);
+  assert.equal(outfits.shouldDeferSwitch({ visual: 'idle', bathing: true, skin: 'lulu' }), true);
+  assert.equal(outfits.shouldDeferSwitch({ visual: 'idle', dragging: true, skin: 'lulu' }), true);
+  assert.equal(outfits.shouldDeferSwitch({ visual: 'idle', actionActive: true, skin: 'lulu' }), true);
+  assert.equal(outfits.shouldDeferSwitch({ visual: 'idle', hidden: true, skin: 'lulu' }), true);
+  assert.equal(outfits.shouldDeferSwitch({ visual: 'idle', skin: 'custom-abc12345' }), true);
+  assert.equal(outfits.shouldDeferSwitch({ visual: 'idle', skin: 'xiaohe' }), true, '已移除的小核形象也不参与换装');
 });
 
 test('换装接线：主进程菜单/命令/RPC、设置页、渲染层与模型入口齐全', () => {
-  const main = fs.readFileSync(path.join(ROOT, 'main.cjs'), 'utf8');
+  const main = [fs.readFileSync(path.join(ROOT, 'main.cjs'), 'utf8'), fs.readFileSync(path.join(ROOT, 'main/context-menu.cjs'), 'utf8'), fs.readFileSync(path.join(ROOT, 'main/manager-ipc.cjs'), 'utf8')].join('\n');
   const client = fs.readFileSync(path.join(ROOT, 'client.mjs'), 'utf8');
   const petHtml = fs.readFileSync(path.join(ROOT, 'pet.html'), 'utf8');
   const petJs = fs.readFileSync(path.join(ROOT, 'pet.js'), 'utf8');
   const model = fs.readFileSync(path.join(ROOT, 'pet3d', 'lulu-model.js'), 'utf8');
   const pet3d = fs.readFileSync(path.join(ROOT, 'pet3d', 'pet3d.js'), 'utf8');
 
-  assert.match(main, /label: `噜噜换装/);
+  assert.ok(!main.includes('label: `噜噜换装'), '低频繁换装入口已收口到桌宠设置中心，右键菜单不再重复');
   assert.match(main, /set-lulu-outfit/);
-  assert.match(main, /toggle-auto-outfit/);
-  assert.match(main, /set-outfit-interval/);
   assert.match(main, /luluAutoOutfit/);
   assert.match(main, /luluOutfitIntervalMin/);
-  assert.match(main, /api\.rpc\.handle\('apply-settings'/);
-  assert.match(main, /safePatch\.luluOutfit = outfitsLib\.normalizeOutfit/);
+  assert.match(main, /manager:save-settings[\s\S]{0,800}buildSettingsPatch|buildSettingsPatch[\s\S]{0,800}manager:save-settings/);
+  const configLib = require('../lib/config.cjs');
+  assert.match(fs.readFileSync(path.join(ROOT, 'lib', 'config.cjs'), 'utf8'), /safePatch\.luluOutfit = outfitsLib\.normalizeOutfit/);
+  const outfitPatch = configLib.sanitizeConfigPatch({
+    luluOutfit: 'sunny',
+    luluAutoOutfit: false,
+    luluOutfitIntervalMin: 15,
+  });
+  assert.equal(outfitPatch.luluOutfit, 'sunny');
+  assert.equal(outfitPatch.luluAutoOutfit, false);
+  assert.equal(outfitPatch.luluOutfitIntervalMin, 15);
 
-  assert.match(client, /'luluOutfit'/);
-  assert.match(client, /'luluAutoOutfit'/);
-  assert.match(client, /'luluOutfitIntervalMin'/);
+  assert.ok(!client.includes('settingsSections.register'), 'Folia 设置页不再重复注册换装设置');
+  const managerHtmlForOutfits = fs.readFileSync(path.join(ROOT, 'manager.html'), 'utf8');
+  for (const key of ['luluOutfit', 'luluAutoOutfit', 'luluOutfitIntervalMin']) {
+    assert.ok(managerHtmlForOutfits.includes(`data-setting="${key}"`), `设置中心应包含 ${key}`);
+  }
   for (const label of ['经典', '晴天出游', '冬日滑雪', '快乐追踪', '你最珍贵', '卡拉OK', '透明雨衣', '搬砖打工', '浴帽泡澡', '游泳大将']) {
-    assert.ok(client.includes(label), `设置页应包含造型「${label}」`);
+    assert.ok(managerHtmlForOutfits.includes(label), `设置中心应包含造型「${label}」`);
   }
   const managerHtml = fs.readFileSync(path.join(ROOT, 'manager.html'), 'utf8');
   for (const id of ['sunny', 'snow', 'track', 'precious', 'karaoke']) {
@@ -172,12 +180,12 @@ test('换装接线：主进程菜单/命令/RPC、设置页、渲染层与模型
   assert.ok(!/makeOutfitPart\('watermelon'/.test(model), '模型不应再创建西瓜短裤造型部件');
   assert.ok(!/outfitRecords\.watermelon/.test(model), '模型不应再登记西瓜短裤造型');
   assert.ok(!/outfitRecords\.rainbow|rainbowHead|makeOutfitPart\('rainbow'/.test(model), '模型不应再包含彩虹噜造型');
-  assert.match(client, /自动轮换造型/);
-  assert.match(client, /每 5 分钟/);
-  assert.match(client, /每 60 分钟/);
-  assert.match(client, /value: '5', label: LOCALE\('每 5 分钟'/, 'Folia 设置页下拉框选项值需为字符串');
-  assert.match(client, /controlPatch\.luluOutfitIntervalMin = String\(controlPatch\.luluOutfitIntervalMin\)/);
-  assert.match(client, /patch\.luluOutfitIntervalMin = Number\.isFinite\(minutes\) \? minutes : 10/);
+  assert.match(managerHtmlForOutfits, /自动轮换造型/);
+  assert.match(managerHtmlForOutfits, /每 5 分钟/);
+  assert.match(managerHtmlForOutfits, /每 60 分钟/);
+  assert.match(managerHtmlForOutfits, /<option value="5">/, '设置中心轮换间隔选项值应为字符串');
+  assert.match(managerHtmlForOutfits, /<option value="60">/);
+  assert.ok(!client.includes('luluOutfitIntervalMin'), 'Folia 设置页已移除轮换间隔同步逻辑');
 
   const outfitsIndex = petHtml.indexOf('pet3d/outfits.js');
   const modelIndex = petHtml.indexOf('pet3d/lulu-model.js');
@@ -190,14 +198,16 @@ test('换装接线：主进程菜单/命令/RPC、设置页、渲染层与模型
   assert.match(petJs, /function displayOutfit\(\)/);
   assert.ok(!petJs.includes("visual === 'play') return 'karaoke'"), '听歌时不应再强制切到卡拉OK造型');
   assert.match(petJs, /function displayOutfit\(\) \{\s*return normalizeOutfit\(state\.luluOutfit\)/, '显示造型应跟随当前选择与自然轮换');
-  assert.match(petJs, /if \(autoArrival\) \{[\s\S]*?state\.outfitDeckKey = outfitDeckSignature\(nextOutfit, allowedOutfitPool\(\)\);/, '自动到达后应同步洗牌袋键，避免下一轮误重洗牌');
+  assert.match(petJs, /if \(autoArrival\) \{[\s\S]*?state\.outfitDeckKey = outfitDeckSignature\(nextOutfit\);/, '自动到达后应同步洗牌袋键，避免下一轮误重洗牌');
+  assert.ok(!petJs.includes('allowedOutfitPool'), '天气造型池已移除，应始终在完整 10 套造型中轮换');
 
   assert.match(model, /function setOutfit/);
   assert.match(model, /outfitRecords/);
   assert.ok(!/watermelon|melonRind|melonFlesh|makeMelonSliceGeometry/.test(model), '经典听歌抱的西瓜道具应彻底移除');
   assert.ok(!/currentOutfit === 'classic' \? playW : 0/.test(model), '经典造型不该再走抱道具手臂分支');
   assert.match(model, /makeOutfitPart\('karaoke'/, '应包含卡拉OK专属部件');
-  assert.match(model, /currentOutfit === 'karaoke'/, '卡拉OK应有举麦听歌手臂姿态');
+  assert.match(model, /outfitRecords\.karaoke\.refs\.mic/, '卡拉OK麦克风仍应存在于模型部件中，但固定手持黑胶时会被隐藏');
+  assert.match(model, /VINYL_HOLD_RX/, '模型应以固定持握黑胶姿态接管右臂');
   assert.match(model, /karaokeMicVisible/, '模型调试状态应记录卡拉OK麦克风');
   assert.match(model, /makeOutfitPart\('sunny'/, '应包含晴天出游云朵帽与眼镜部件');
   assert.match(model, /makeOutfitPart\('snow'/, '应包含冬日滑雪兜帽与滑雪板部件');

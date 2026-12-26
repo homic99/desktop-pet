@@ -39,7 +39,7 @@ test('P1：各动作时长更从容，关键动作的峰值幅度明显放大', 
   assert.ok(Math.abs(reducedHop) < Math.abs(fullHop) * 0.55, 'reduced-motion 仍应保守缩放幅度');
 });
 
-test('P2：每次动作产生一条独立小表情事件，覆盖全部动作（含小核专属 wink）且只消费一次', () => {
+test('P2：每次动作产生一条独立小表情事件，覆盖全部动作且只消费一次', () => {
   for (const name of behavior.ACTIONS) {
     const emote = behavior.ACTION_EMOTES[name];
     assert.ok(typeof emote === 'string' && emote.length > 0, `${name} 应有动作小表情`);

@@ -23,15 +23,18 @@ test('mod.json 符合同一个 Folia 2 模组包规范', () => {
   assert.equal(manifest.version, '0.9.10');
   assert.equal(manifest.author, 'homic99');
   assert.equal(manifest.main, 'main.cjs');
-  assert.ok(manifest.description.length <= 1200, `mod.json 描述过长：${manifest.description.length} 字符`);
+  assert.ok(manifest.description.length <= 600, `mod.json 描述过长：${manifest.description.length} 字符`);
+  for (const section of ['【形象】', '【互动】', '【听歌】', '【设置】', '【隐私】']) {
+    assert.ok(manifest.description.includes(`\n${section}`), `mod.json 描述缺少分段 ${section}`);
+  }
   for (const token of [
-    '3D', '小核', 'Q 版', '自定义', 'PNG', '28 项配置', '歌单', 'toast',
-    '节拍律动', '氛围', '迷你播放器', '不访问麦克风', '成长', '听歌陪伴',
+    '3D 噜噜', 'Q 版', '自定义', 'PNG', '25 项配置', '歌单', 'toast',
+    '节拍律动', '氛围', '迷你播放器', '不访问麦克风', '陪伴天数', '听歌陪伴',
     '固定节拍', '摸摸头', '喂橘子', '泡澡',
   ]) {
     assert.ok(manifest.description.includes(token), `mod.json 描述缺少 ${token}`);
   }
-  for (const stale of ['番茄钟', '喝水提醒', '久坐提醒', '偶尔小跑', 'M6 新增']) {
+  for (const stale of ['番茄钟', '喝水提醒', '久坐提醒', '偶尔小跑', 'M6 新增', '小核', '回退 2D', '独立开关']) {
     assert.ok(!manifest.description.includes(stale), `mod.json 描述仍残留过期文案：${stale}`);
   }
   assert.equal(manifest.client, 'client.mjs');
@@ -110,14 +113,12 @@ test('M1/M2/M2.5/M3/M4/M5/M6 运行所需文件全部存在', () => {
     'lib/cover-art.cjs',
     'lib/listening-stats.cjs',
     'lib/mood.cjs',
-    'skins/xiaohe/skin.json',
-    'skins/lulu/skin.json',
     'vendor/three.pet.min.js',
     'vendor/three.LICENSE.txt',
     'pet3d/behavior-core.js',
     'pet3d/anim-core.js',
+    'pet3d/model-common.js',
     'pet3d/lulu-model.js',
-    'pet3d/xiaohe-model.js',
     'pet3d/pet3d.js',
     'assets/preview.jpg',
     'README.md',
@@ -128,27 +129,32 @@ test('M1/M2/M2.5/M3/M4/M5/M6 运行所需文件全部存在', () => {
   for (const relative of required) {
     assert.equal(fs.existsSync(path.join(root, relative)), true, `缺少 ${relative}`);
   }
+  for (const removed of [
+    'lib/weather.cjs',
+    'lib/listening-milestones.cjs',
+    'test/weather.test.cjs',
+    'pet3d/xiaohe-model.js',
+    'skins/xiaohe/skin.json',
+    'skins/lulu/skin.json',
+  ]) {
+    assert.equal(fs.existsSync(path.join(root, removed)), false, `已移除文件仍存在：${removed}`);
+  }
 });
 
-test('两套内置皮肤的 skin.json 与四态透明 PNG 完整且归一化为 512×512', () => {
-  const states = ['idle', 'play', 'sleep', 'happy'];
-  for (const skin of ['xiaohe', 'lulu']) {
-    const skinDir = path.join(root, 'skins', skin);
-    const meta = JSON.parse(fs.readFileSync(path.join(skinDir, 'skin.json'), 'utf8'));
-    assert.equal(meta.id, skin);
-    assert.equal(meta.builtin, true);
-    assert.ok(meta.assets, `${skin} 缺少 assets 映射`);
-    for (const state of states) {
-      const relative = meta.assets[state];
-      assert.ok(relative, `${skin} 缺少 ${state} 资源映射`);
-      const file = path.join(skinDir, relative);
-      assert.equal(fs.existsSync(file), true, `缺少 ${skin}/${relative}`);
-      const info = readPngSize(file);
-      assert.equal(info.width, 512, `${skin}/${relative} 宽应为 512`);
-      assert.equal(info.height, 512, `${skin}/${relative} 高应为 512`);
-      assert.ok(info.bytes > 20 * 1024, `${skin}/${relative} 文件过小，疑似占位图`);
-    }
-  }
+test('内置形象只保留实时 3D 噜噜，不再打包小核或噜噜 2D 图片素材', () => {
+  const skinsLib = require('../lib/skins.cjs');
+  assert.deepEqual(skinsLib.BUILTIN_SKINS, [{ id: 'lulu', name: '噜噜' }]);
+  const builtin = skinsLib.getBuiltinSkin(root, 'lulu');
+  assert.equal(builtin.id, 'lulu');
+  assert.equal(builtin.builtin, true);
+  assert.equal(builtin.mode, '3d');
+  assert.deepEqual(builtin.assets, {});
+  assert.equal(skinsLib.getBuiltinSkin(root, 'xiaohe'), null);
+  assert.equal(skinsLib.copyBuiltinSkin, undefined, '不应再提供复制内置形象能力');
+  assert.equal(fs.existsSync(path.join(root, 'skins', 'lulu')), false, '噜噜 2D 素材目录应已删除');
+  assert.equal(fs.existsSync(path.join(root, 'skins', 'xiaohe')), false, '小核 2D 素材目录应已删除');
+  const luluModel = path.join(root, 'pet3d', 'lulu-model.js');
+  assert.ok(fs.statSync(luluModel).size > 50 * 1024, '3D 噜噜模型文件应完整');
 });
 
 test('桌宠页面不再包含 M0 的 SVG 占位与 HUD', () => {
@@ -167,41 +173,51 @@ test('桌宠页面不再包含 M0 的 SVG 占位与 HUD', () => {
 
 test('渲染层与入口包含 M2 自定义形象、M1 皮肤、气泡和默认尺寸', () => {
   const js = fs.readFileSync(path.join(root, 'pet.js'), 'utf8');
-  for (const token of ['skins/xiaohe/idle.png', 'skins/lulu/happy.png', 'lyricBubble', 'lyricFontSize', '--lyric-font-size', 'bubble-sync', 'usesSideBubble', 'syncSideBubble', 'triggerHappy', 'drag-start', 'open-folia', 'context-menu', 'getSkinAssets', 'customAssets', 'pet-click']) {
+  for (const token of ['lyricBubble', 'lyricFontSize', '--lyric-font-size', 'bubble-sync', 'usesSideBubble', 'syncSideBubble', 'triggerHappy', 'drag-start', 'open-folia', 'context-menu', 'getSkinAssets', 'customAssets']) {
     assert.ok(js.includes(token), `pet.js 缺少 ${token}`);
   }
+  assert.ok(!js.includes('pet-click'), 'pet.js 不应再上报点击成长事件');
   for (const token of ['care.reminder', 'care.flash', 'lastReminderId', 'lastFlashId', '__petM0', '__petM1', '__petM2']) {
     assert.ok(!js.includes(token), `pet.js 仍残留提醒或旧调试别名 ${token}`);
   }
   assert.ok(js.includes('lyricBubble') && js.includes('beatSettings') && js.includes('computeBeatTransform') && js.includes('beatTransform'), 'pet.js 缺少 M4 节拍律动渲染逻辑');
-  assert.ok(js.includes('xiaohe3d') && js.includes('pet3dModel') && js.includes('Pet3DXiaohe'), 'pet.js 缺少 M5 小核 3D 接入');
+  for (const token of ['sync3DErrorUi', 'uses2DArt', 'retryPet3DNow', 'pet3dError']) {
+    assert.ok(js.includes(token), `pet.js 缺少 3D 失败重试 / 自定义 2D 门控接入 ${token}`);
+  }
+  for (const removed of ['xiaohe3d', 'lulu3d', 'pet3dModel', 'Pet3DXiaohe', 'skins/lulu/', 'skins/xiaohe/']) {
+    assert.ok(!js.includes(removed), `pet.js 不应再包含已移除的小核 / 噜噜 2D 回退逻辑：${removed}`);
+  }
   for (const token of ['handleAutonomousBubble', 'handleInteraction', 'onInteraction', 'is-roaming', 'is-bathing', 'triggerAction', 'autonomousBubble', 'desktopRoam']) {
     assert.ok(js.includes(token), `pet.js 缺少 M6 接入点 ${token}`);
   }
-  const client = fs.readFileSync(path.join(root, 'client.mjs'), 'utf8');
+  const settingsHtml = fs.readFileSync(path.join(root, 'manager.html'), 'utf8');
   for (const token of [
-    "key: 'lyricBubble'",
-    "key: 'lyricFontSize'",
-    "key: 'xiaohe3d'",
-    "key: 'lulu3d'",
-    'defaultValue: 140',
-    'min: 100',
-    'max: 360',
+    'data-setting="lyricBubble"',
+    'data-setting="lyricFontSize"',
+    'data-setting="size"',
+    'data-setting="autonomousBehavior"',
+    'data-setting="autonomousBubble"',
+    'data-setting="desktopRoam"',
+    'data-setting="beatReactive"',
+    'data-setting="beatIntensity"',
+    'data-setting="moodLink"',
+    'data-setting="moodIntensity"',
+  ]) {
+    assert.ok(settingsHtml.includes(token), `manager.html 缺少 ${token}`);
+  }
+  for (const removed of ['data-setting="xiaohe3d"', 'data-setting="lulu3d"', '小核 3D 形象', '噜噜 3D 形象']) {
+    assert.ok(!settingsHtml.includes(removed), `manager.html 不应再保留 3D 开关：${removed}`);
+  }
+  const client = fs.readFileSync(path.join(root, 'client.mjs'), 'utf8');
+  assert.ok(!client.includes('settingsSections.register'), 'Folia 设置页应已移除，避免与设置中心重复');
+  for (const token of [
     'pet-toggle-bubble',
     'pet-manage-skins',
-    "key: 'autonomousBehavior'",
-    "key: 'autonomousBubble'",
-    "key: 'desktopRoam'",
     'pet-toggle-autonomy',
     'pet-toggle-autobubble',
     'pet-toggle-roam',
-    "key: 'beatReactive'",
-    "key: 'beatIntensity'",
-    "key: 'moodLink'",
-    "key: 'moodIntensity'",
     'pet-toggle-mood',
     'pet-toggle-beat',
-    'pet-growth',
     'beat-frame',
     '__foliaPetBeatDebug',
     'analyser.fftSize !== 2048',
@@ -211,28 +227,51 @@ test('渲染层与入口包含 M2 自定义形象、M1 皮肤、气泡和默认�
     assert.ok(client.includes(token), `client.mjs 缺少 ${token}`);
   }
   assert.ok(!client.includes('番茄钟'), 'client.mjs 仍残留番茄钟入口');
+  assert.ok(!client.includes('pet-growth'), 'client.mjs 不应再保留成长状态命令');
   assert.ok(!client.includes('pomodoro'), 'client.mjs 仍残留 pomodoro 标识');
   for (const token of ['waterReminder', 'waterIntervalMin', 'sedentaryReminder', 'sedentaryIntervalMin', 'pet-ack-reminder', 'pet-toggle-water', 'pet-toggle-sedentary']) {
     assert.ok(!client.includes(token), `client.mjs 仍残留提醒入口 ${token}`);
   }
-  const main = fs.readFileSync(path.join(root, 'main.cjs'), 'utf8');
+  const main =
+    fs.readFileSync(path.join(root, 'main.cjs'), 'utf8') +
+    '\n' +
+    fs.readFileSync(path.join(root, 'main/manager-ipc.cjs'), 'utf8') +
+    '\n' +
+    fs.readFileSync(path.join(root, 'main/cover-sync.cjs'), 'utf8') +
+    '\n' +
+    fs.readFileSync(path.join(root, 'main/context-menu.cjs'), 'utf8');
   assert.ok(!main.includes('番茄钟'), 'main.cjs 仍残留番茄钟菜单或命令');
   assert.ok(!main.includes('pomodoro'), 'main.cjs 仍残留 pomodoro 逻辑');
   for (const token of ['careLib', 'waterReminder', 'sedentaryReminder', 'ackCurrentReminder', 'runCareTick', 'persistCare', 'loadCareState']) {
     assert.ok(!main.includes(token), `main.cjs 仍残留提醒逻辑 ${token}`);
   }
-  for (const token of ['桌宠设置中心', 'manager:save-settings', 'manager:import-single', 'manager:set-state-image', 'manager:copy-builtin', 'desktop-pet:get-skin-assets', 'menu manage-skins', 'manager:payload', '小核 3D 形象', '噜噜 3D 形象', 'toggle-lulu3d', 'set-lulu3d', 'lulu3d changed', 'toggle-xiaohe3d', 'set-xiaohe3d', 'xiaohe3d changed', 'desktop-pet:gaze', 'pet-click', 'growth-summary', 'loadGrowth', 'runGrowthTick', 'M3', 'M4', 'M5', 'M6', '节拍律动', 'beatReactive', 'beatIntensity', 'toggle-beat', 'set-beat', 'toggle-mood', 'set-mood', 'set-mood-intensity', 'lib/mood.cjs', 'moodEngine', 'playbackControlsInteracting', 'desktop-controls:interaction', 'requestPlaybackDetails', 'playback-action-result', 'playback-like', 'beat-frame', 'BeatEngine', 'lib/beat.cjs', 'lyricFontSize', 'set-lyric-font-size', 'bubble-sync', 'desktop-pet:lyric-overlay', 'lyric overlay did-finish-load', 'setIgnoreMouseEvents(true)', 'item !== bubbleWin', 'toggle-autonomy', 'toggle-autobubble', 'toggle-roam', 'desktop-pet:interaction', 'triggerInteraction', 'startRoam', 'cancelRoam', '摸摸头', '喂个橘子', '泡个澡', '桌面散步']) {
+  for (const token of ['桌宠设置中心', 'manager:save-settings', 'manager:import-single', 'manager:set-state-image', 'manager:copy-custom', 'desktop-pet:get-skin-assets', 'menu manage-skins', 'manager:payload', 'desktop-pet:gaze', 'loadGrowth', 'runGrowthTick', 'M3', 'M4', 'M5', 'M6', '节拍律动', 'beatReactive', 'beatIntensity', 'toggle-beat', 'toggle-mood', 'lib/mood.cjs', 'moodEngine', 'playbackControlsInteracting', 'desktop-controls:interaction', 'requestPlaybackDetails', 'playback-action-result', 'playback-like', 'beat-frame', 'BeatEngine', 'lib/beat.cjs', 'lyricFontSize', 'bubble-sync', 'desktop-pet:lyric-overlay', 'lyric overlay did-finish-load', 'setIgnoreMouseEvents(true)', 'item !== bubbleWin', 'toggle-autonomy', 'toggle-autobubble', 'toggle-roam', 'desktop-pet:interaction', 'triggerInteraction', 'startRoam', 'cancelRoam', '摸摸头', '喂个橘子', '泡个澡', '桌面散步']) {
     assert.ok(main.includes(token), `main.cjs 缺少 ${token}`);
   }
+  for (const removed of ['manager:copy-builtin', 'copyBuiltin', 'lulu3d changed', 'xiaohe3d changed', 'xiaohe3d', 'lulu3d', 'xiaohe-model.js', 'Pet3DXiaohe', 'xiaohe']) {
+    assert.ok(!main.includes(removed), `main.cjs 不应再保留已移除的小核 / 2D 回退链路：${removed}`);
+  }
+  for (const removed of ['m0-status', "case 'set-visible'", "case 'set-mood-intensity'", "case 'set-playback-controls-style'"]) {
+    assert.ok(!main.includes(removed), `main.cjs 不应再保留无调用方的遗留命令 ${removed}`);
+  }
+  for (const stale of ['pet-click', 'growth-summary', 'recordGrowth', 'growthSummary', 'growInfo']) {
+    assert.ok(!main.includes(stale), `main.cjs 不应再残留成长链路 ${stale}`);
+  }
   const manager = fs.readFileSync(path.join(root, 'manager.js'), 'utf8');
-  for (const token of ['handleImportSingle', '改成按状态替换', '选择图片', '复制为自定义', 'setStateImage', 'copyBuiltin', 'onPayload']) {
+  for (const token of ['handleImportSingle', '改成按状态替换', '选择图片', 'setStateImage', 'copyCustom', 'onPayload', 'is-builtin-3d']) {
     assert.ok(manager.includes(token), `manager.js 缺少 ${token}`);
+  }
+  for (const removed of ['copyBuiltin', "'xiaohe'"]) {
+    assert.ok(!manager.includes(removed), `manager.js 不应再引用 ${removed}`);
   }
   const managerPreload = fs.readFileSync(path.join(root, 'manager-preload.cjs'), 'utf8');
   assert.ok(managerPreload.includes('manager:payload') && managerPreload.includes('onPayload'), 'manager-preload.cjs 应支持同步管理窗口状态');
+  assert.ok(!managerPreload.includes('copyBuiltin') && !managerPreload.includes('copy-builtin'), 'manager-preload.cjs 不应再暴露复制内置形象');
   const managerHtml = fs.readFileSync(path.join(root, 'manager.html'), 'utf8');
   assert.ok(managerHtml.includes('manager.js') && managerHtml.includes('manager.css'), 'manager.html 未引入样式或脚本');
   assert.ok(managerHtml.includes('导入单图形象'), 'manager.html 缺少单图导入入口');
+  assert.ok(!managerHtml.includes('小核 3D 形象') && !managerHtml.includes('噜噜 3D 形象'), '设置中心不应再保留已删除的 3D 开关文案');
+  assert.ok(managerHtml.includes('内置 3D') && managerHtml.includes('实时 3D 形象'), '设置中心应说明内置噜噜为实时 3D 形象');
 });
 
 test('歌词与歌名使用透明侧边浮窗，页内回退样式也不再带黑色底', () => {
@@ -271,24 +310,36 @@ test('歌词与歌名使用透明侧边浮窗，页内回退样式也不再带�
   assert.ok(main.includes('BUBBLE_OVERLAY_GAP = 2') && main.includes('BUBBLE_OVERLAY_TAIL = 24'), '歌词浮窗应贴近桌宠并预留尾巴通道');
   assert.ok(main.includes('BUBBLE_OVERLAY_ANCHOR_Y = 0.42'), '歌词浮窗应对齐耳朵 / 脸中部');
   assert.ok(main.includes('pushBubbleOverlayBeat') && main.includes('BUBBLE_OVERLAY_BEAT_MS = 40'), '主进程应把 M4 节拍推给歌词浮窗');
-  assert.ok(main.includes('set-lyric-display') && main.includes('set-lyric-color') && main.includes('bubbleOverlayColor()'), '主进程应支持歌词样式切换与颜色');
+  assert.ok(
+    main.includes('lyricDisplay') &&
+      main.includes('lyricColor') &&
+      main.includes('bubbleOverlayDisplay()') &&
+      main.includes('bubbleOverlayColor()'),
+    '主进程应支持歌词样式切换与颜色',
+  );
   assert.ok(main.includes('display: bubbleOverlayDisplay()') && main.includes('color: bubbleOverlayColor()'), '歌词浮窗整包 payload 应携带样式与颜色');
   const client = fs.readFileSync(path.join(root, 'client.mjs'), 'utf8');
-  assert.ok(client.includes("key: 'lyricDisplay'") && client.includes("key: 'lyricColor'") && client.includes("type: 'text'"), 'Folia 设置页应提供歌词透明 / 气泡与自定义颜色');
+  const managerHtml = fs.readFileSync(path.join(root, 'manager.html'), 'utf8');
+  assert.ok(managerHtml.includes('data-setting="lyricDisplay"') && managerHtml.includes('data-setting="lyricColor"') && managerHtml.includes('type="color"'), '桌宠设置中心应提供歌词透明 / 气泡与自定义颜色');
+  assert.ok(!client.includes("key: 'lyricDisplay'"), 'Folia 设置页不再重复注册歌词样式设置');
 });
 
-test('右键菜单在顶层一键切换形象并在顶层调整大小，仅 M6 互动使用收纳子菜单', () => {
+test('右键菜单只保留高频快捷动作，低频设置统一收口到设置中心', () => {
+  const menu = fs.readFileSync(path.join(root, 'main/context-menu.cjs'), 'utf8');
+  assert.match(menu, /buildPetContextMenuTemplate/);
+  for (const token of ['桌宠设置中心…', '听歌陪伴周报…', 'buildPlaybackMenu()', '鼠标穿透', '窗口置顶', '大小：', '重置位置到右下角', '隐藏桌宠', '和噜噜互动']) {
+    assert.ok(menu.includes(token), `context-menu.cjs 缺少高频入口 ${token}`);
+  }
+  assert.ok(!menu.includes('和小核互动'), 'context-menu.cjs 不应再包含小核互动入口');
+  for (const removed of ['噜噜换装', '切换形象', '歌词气泡', '天气', '桌面散步', '噜噜 3D', '小核 3D']) {
+    assert.ok(!menu.includes(removed), `context-menu.cjs 不应再包含低频重复设置 ${removed}`);
+  }
+  const literalSubmenuLabels = [...menu.matchAll(/label:\s*([^,\n]+),\s*\n\s*submenu\s*:/g)].map((m) => m[1].trim());
+  assert.deepEqual(literalSubmenuLabels, ["'和噜噜互动'"], '仅互动子菜单保留，其余菜单保持扁平');
   const main = fs.readFileSync(path.join(root, 'main.cjs'), 'utf8');
-  assert.ok(main.includes('切换为「'), 'main.cjs 缺少顶层一键切换形象菜单项');
-  assert.ok(main.includes('activeMenu = menu'), 'main.cjs 应在菜单显示期间持有引用');
-  assert.ok(!/label:\s*'切换形象'\s*,\s*submenu/.test(main), '切换形象不应放在二级子菜单（屏幕右缘会被裁掉）');
-  const literalSubmenuLabels = [...main.matchAll(/label:\s*'([^']+)'\s*,\s*submenu\s*:/g)].map((m) => m[1]);
-  assert.deepEqual(literalSubmenuLabels, [], '顶层其它操作保持扁平；互动与自主开关统一收进 interactionMenu 子菜单，避免整张原生菜单超出屏幕高度');
-  assert.ok(main.includes("label: config.skin === 'xiaohe' ? '和小核互动' : '和噜噜互动'"), '内置形象应共用互动子菜单，并按当前形象显示小核 / 噜噜文案');
-  assert.ok(main.includes('...(interactionMenu ? [interactionMenu] : [])'), '互动的收纳子菜单应挂回顶层菜单');
-  assert.ok(main.includes("config.skin === 'xiaohe' || config.skin === 'lulu'"), '小核与噜噜都应提供摸摸头 / 喂橘子 / 泡澡入口');
-  assert.ok(main.includes('大小：'), 'main.cjs 缺少顶层大小切换项');
-  assert.ok(main.includes('menu switch-skin'), 'main.cjs 缺少右键切换诊断日志');
+  assert.ok(main.includes('buildPetContextMenuTemplate'), '主进程应通过 context-menu 模块构造菜单');
   const js = fs.readFileSync(path.join(root, 'pet.js'), 'utf8');
   assert.ok(/context-menu[\s\S]{0,200}event\.clientX/.test(js), 'pet.js 右键菜单应传入窗口内点击位置');
+  const client = fs.readFileSync(path.join(root, 'client.mjs'), 'utf8');
+  assert.ok(!client.includes('settingsSections.register'), 'Folia 设置页不再与设置中心重复注册设置');
 });

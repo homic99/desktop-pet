@@ -2,7 +2,6 @@
 
 :root {
   color-scheme: dark;
-  --bg: #0a0d14;
   --panel: rgba(18, 24, 37, 0.9);
   --panel-2: rgba(24, 32, 49, 0.92);
   --panel-3: rgba(31, 42, 64, 0.72);
@@ -13,7 +12,6 @@
   --faint: #6f7f9c;
   --accent: #7c9cff;
   --accent-2: #66e0c1;
-  --accent-soft: rgba(124, 156, 255, 0.15);
   --danger: #ff7188;
   --danger-soft: rgba(255, 113, 136, 0.14);
   --shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
@@ -775,6 +773,14 @@ h1 {
   display: none;
 }
 
+.skin-thumb.placeholder-3d {
+  background: linear-gradient(145deg, rgba(102, 224, 193, 0.2), rgba(124, 156, 255, 0.16));
+  color: #a8f5e4;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
 .skin-info {
   min-width: 0;
   flex: 1 1 auto;
@@ -945,6 +951,44 @@ h1 {
   content: '图片无法预览';
   color: var(--faint);
   font-size: 12px;
+}
+
+.preview-placeholder {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: #b9c8ef;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.preview-3d-mark {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  border: 1px solid rgba(102, 224, 193, 0.45);
+  background: linear-gradient(145deg, rgba(102, 224, 193, 0.25), rgba(124, 156, 255, 0.18));
+  color: #a8f5e4;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  box-shadow: 0 0 24px rgba(102, 224, 193, 0.18);
+}
+
+.preview-shell.is-builtin-3d img {
+  display: none;
+}
+
+.preview-shell.is-builtin-3d .preview-placeholder {
+  display: flex;
+}
+
+.builtin-3d-card {
+  align-items: flex-start;
 }
 
 .active-ribbon {

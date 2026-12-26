@@ -1,44 +1,27 @@
-// 桌面宠物 · 3D 渲染器（透明 WebGL 画布 + Three.js，支持内置噜噜 / 小核两套模型）
-// 对外暴露 window.Pet3D = { create(canvas, options), isSupported(modelId?) }。
+// 桌面宠物 · 3D 渲染器（透明 WebGL 画布 + Three.js，内置噜噜 3D 模型）
+// 对外暴露 window.Pet3D = { create(canvas, options), isSupported() }。
 (function attachPet3D(root) {
   'use strict';
 
-  const MODEL_GLOBALS = {
-    lulu: 'Pet3DLulu',
-    xiaohe: 'Pet3DXiaohe',
-  };
+  const MODEL_GLOBAL = 'Pet3DLulu';
 
-  function normalizeModelId(modelId) {
-    return modelId === 'xiaohe' ? 'xiaohe' : 'lulu';
-  }
-
-  // 自适应清晰度需要允许像素比降到 1 以下，否则 100% / 125% 缩放下降档不生效。
-  function computePixelRatio(baseDpr, qualityInput) {
-    const baseNumber = Number(baseDpr);
-    const base = Math.min(2, Math.max(1, Number.isFinite(baseNumber) ? baseNumber : 1));
-    const qualityNumber = Number(qualityInput);
-    const quality = Math.min(1, Math.max(0.5, Number.isFinite(qualityNumber) ? qualityNumber : 1));
-    return Math.min(2, Math.max(0.5, base * quality));
-  }
-
-  function hasModel(modelId) {
-    const id = normalizeModelId(modelId);
-    const holder = root && root[MODEL_GLOBALS[id]];
+  function hasModel() {
+    const holder = root && root[MODEL_GLOBAL];
     return Boolean(holder && typeof holder.createModel === 'function');
   }
 
-  function globalsReady(modelId) {
+  function globalsReady() {
     return Boolean(
       root &&
         root.THREE &&
         root.Pet3DAnim &&
         typeof root.Pet3DAnim.createAnimCore === 'function' &&
-        hasModel(modelId),
+        hasModel(),
     );
   }
 
-  function isSupported(modelId) {
-    if (!globalsReady(modelId)) return false;
+  function isSupported() {
+    if (!globalsReady()) return false;
     try {
       const probe = document.createElement('canvas');
       const gl = probe.getContext('webgl2') || probe.getContext('webgl');
@@ -51,29 +34,28 @@
     }
   }
 
-  // 两套模型共用同一套相机，但按各自配色微调棚拍灯：噜噜偏暖白，小核偏中性冷白以保住天空蓝。
-  const LIGHT_RIGS = {
-    lulu: {
-      hemi: [0xfff8ec, 0xfff0df, 1.25],
-      key: [0xfff6e8, 1.85, [-2.0, 4.2, 4.8]],
-      fill: [0xe6eeff, 0.55, [2.6, 1.6, 4.5]],
-      bounce: [0xfff0dc, 1.25, [0, -2.5, 4.2]],
-      rim: [0xffe0b8, 0.5, [1.8, 2.6, -3.0]],
-    },
-    xiaohe: {
-      hemi: [0xf8fbff, 0xdce9ff, 1.24],
-      key: [0xffffff, 1.78, [-2.0, 4.2, 4.8]],
-      fill: [0xddeaff, 0.68, [2.6, 1.6, 4.5]],
-      bounce: [0xdcecff, 1.08, [0, -2.5, 4.2]],
-      rim: [0xc2e8ff, 0.72, [1.8, 2.6, -3.0]],
-    },
+  // 自适应清晰度需要允许像素比降到 1 以下，否则 100% / 125% 缩放下降档不生效。
+  function computePixelRatio(baseDpr, qualityInput) {
+    const baseNumber = Number(baseDpr);
+    const base = Math.min(2, Math.max(1, Number.isFinite(baseNumber) ? baseNumber : 1));
+    const qualityNumber = Number(qualityInput);
+    const quality = Math.min(1, Math.max(0.5, Number.isFinite(qualityNumber) ? qualityNumber : 1));
+    return Math.min(2, Math.max(0.5, base * quality));
+  }
+
+  // 噜噜保持暖白棚拍灯，突出奶油色皮肤与棕色脸部层次。
+  const LIGHT_RIG = {
+    hemi: [0xfff8ec, 0xfff0df, 1.25],
+    key: [0xfff6e8, 1.85, [-2.0, 4.2, 4.8]],
+    fill: [0xe6eeff, 0.55, [2.6, 1.6, 4.5]],
+    bounce: [0xfff0dc, 1.25, [0, -2.5, 4.2]],
+    rim: [0xffe0b8, 0.5, [1.8, 2.6, -3.0]],
   };
 
   function create(canvas, options) {
     const opts = options && typeof options === 'object' ? options : {};
-    const modelId = normalizeModelId(opts.model || opts.skin);
     if (!canvas) throw new Error('3D 画布不存在');
-    if (!globalsReady(modelId)) throw new Error(modelId === 'xiaohe' ? '小核 3D 模型未加载' : '3D 渲染模块未加载');
+    if (!globalsReady()) throw new Error('3D 渲染模块未加载');
 
     const THREE = root.THREE;
     const renderer = new THREE.WebGLRenderer({
@@ -92,8 +74,8 @@
     camera.position.set(0, 1.18, 6.55);
     camera.lookAt(0, 1.06, 0);
 
-    // 灯光：柔光棚拍感，暖白/冷白两套布光按模型肤色和材质校准。
-    const rig = LIGHT_RIGS[modelId];
+    // 灯光：柔光棚拍感，按噜噜肤色和材质校准的暖白布光。
+    const rig = LIGHT_RIG;
     const hemi = new THREE.HemisphereLight(rig.hemi[0], rig.hemi[1], rig.hemi[2]);
     scene.add(hemi);
 
@@ -150,16 +132,15 @@
     }
     const initialOutfit = normalizeModelOutfit(opts.outfit);
     let currentOutfit = 'classic';
-    const model = root[MODEL_GLOBALS[modelId]].createModel(THREE);
-    if (modelId === 'lulu' && model && typeof model.setOutfit === 'function') {
+    const model = root[MODEL_GLOBAL].createModel(THREE);
+    if (model && typeof model.setOutfit === 'function') {
       currentOutfit = initialOutfit;
       model.setOutfit(initialOutfit, { immediate: true });
     }
     scene.add(model.root);
 
-    // 小核 / 噜噜共用自主行为导演；可在 setState({autonomy}) 中由设置开关实时启停。
+    // 噜噜自主行为导演；可在 setState({autonomy}) 中由设置开关实时启停。
     const anim = root.Pet3DAnim.createAnimCore({
-      model: modelId,
       nickname: opts.nickname,
       autonomy: opts.autonomy !== false,
     });
@@ -331,7 +312,7 @@
         autonomyEnabled = nextState.autonomy;
         if (typeof anim.setAutonomy === 'function') anim.setAutonomy(autonomyEnabled);
       }
-      if (modelId === 'lulu' && typeof nextState.outfit === 'string' && model && typeof model.setOutfit === 'function') {
+      if (typeof nextState.outfit === 'string' && model && typeof model.setOutfit === 'function') {
         const normalized = normalizeModelOutfit(nextState.outfit);
         if (normalized !== currentOutfit) {
           currentOutfit = normalized;
@@ -375,6 +356,13 @@
       return anim.triggerAction(name);
     }
 
+    // 3D 噜噜右手黑胶唱片盘：复用主进程已缓存的封面 data URL。
+    function setCover(payload) {
+      if (disposed) return false;
+      if (!model || typeof model.setCover !== 'function') return false;
+      return model.setCover(payload);
+    }
+
     function getDebug() {
       const state = anim.getState();
       const pose = lastPose;
@@ -383,7 +371,7 @@
         active,
         running,
         contextLost,
-        model: modelId,
+        model: 'lulu',
         visual: state.visual,
         sizePx,
         dpr: Number(renderer.getPixelRatio().toFixed(2)),
@@ -531,6 +519,13 @@
       active = false;
       stopLoop();
       removeListeners();
+      if (model && typeof model.dispose === 'function') {
+        try {
+          model.dispose();
+        } catch {
+          // 忽略动态贴图释放异常
+        }
+      }
       scene.traverse((object) => {
         if (object && object.geometry && typeof object.geometry.dispose === 'function') {
           object.geometry.dispose();
@@ -593,6 +588,7 @@
       triggerAction,
       setBeat,
       setMood,
+      setCover,
       getDebug,
       dispose,
     };

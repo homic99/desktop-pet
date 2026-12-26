@@ -1,8 +1,8 @@
 'use strict';
 
 // 桌面宠物 · Folia 模组主进程入口（v0.9.10）
-// 负责：透明置顶窗口、鼠标穿透、拖动与位置保存、右键菜单、桌宠设置中心窗口（设置 + 形象管理）、自定义形象导入、小核/噜噜 3D 开关与视线跟随、播放快照轮询、成长存档、节拍律动状态、M6 噜噜互动与桌面定节拍散步、0.9.3 迷你播放控制条与歌曲氛围联动、0.9.4 迷你播放器歌曲封面与三档外观样式、0.9.7 迷你播放器收藏到歌单、0.9.8 桌面散步固定动停节拍与播放/暂停触发、0.9.9 歌单能力自动重探与音源未就绪提示、0.9.10 歌单收藏结果本地 toast 提示、RPC 与设置持久化。
-// 历史里程碑：M3 成长档案（喝水 / 久坐提醒已于 v0.9.5 移除）、M4 节拍律动、M5 原创 Q 版 3D 小核。
+// 负责：透明置顶窗口、鼠标穿透、拖动与位置保存、右键菜单、桌宠设置中心窗口（设置 + 形象管理）、自定义形象导入、内置 3D 噜噜与视线跟随、播放快照轮询、陪伴天数、节拍律动状态、M6 噜噜互动与桌面定节拍散步、0.9.3 迷你播放控制条与歌曲氛围联动、0.9.4 迷你播放器歌曲封面与三档外观样式、0.9.7 迷你播放器收藏到歌单、0.9.8 桌面散步固定动停节拍与播放/暂停触发、0.9.9 歌单能力自动重探与音源未就绪提示、0.9.10 歌单收藏结果本地 toast 提示、RPC 与设置持久化。
+// 历史里程碑：M3 陪伴档案（喝水 / 久坐提醒与成长等级已移除）、M4 节拍律动、M5 原创 Q 版 3D 小核（已移除）、M6 噜噜 3D 造型与互动。
 
 const path = require('node:path');
 const fs = require('node:fs');
@@ -15,18 +15,13 @@ const {
   LYRIC_FONT_SIZE_MIN,
   LYRIC_FONT_SIZE_MAX,
   LYRIC_FONT_SIZE_DEFAULT,
-  MOOD_INTENSITY_MIN,
-  MOOD_INTENSITY_MAX,
-  MOOD_INTENSITY_DEFAULT,
   normalizeLyricDisplay,
   normalizeLyricColor,
-  normalizePetNickname,
-  normalizeDoubleClickAction,
   normalizePlaybackControlsMode,
-  normalizePlaybackControlsPosition,
   normalizePlaybackControlsStyle,
   clampSize,
   clampSetting,
+  sanitizeConfigPatch,
   sanitizeConfig,
   loadConfig,
   saveConfig,
@@ -36,13 +31,15 @@ const { summarizeSnapshot, visualState } = require('./lib/state.cjs');
 const growthLib = require('./lib/growth.cjs');
 const beatLib = require('./lib/beat.cjs');
 const outfitsLib = require('./pet3d/outfits.js');
-const weatherLib = require('./lib/weather.cjs');
 const playbackControlsLib = require('./lib/playback-controls.cjs');
 const coverLib = require('./lib/cover-art.cjs');
 const listeningLib = require('./lib/listening-stats.cjs');
 const moodLib = require('./lib/mood.cjs');
 const playlistsLib = require('./lib/playlists.cjs');
 const roamLib = require('./lib/roam.cjs');
+const { createCoverSync } = require('./main/cover-sync.cjs');
+const { createManagerIpcHandlers } = require('./main/manager-ipc.cjs');
+const { buildPetContextMenuTemplate } = require('./main/context-menu.cjs');
 
 const MOD_VERSION = '0.9.10';
 const STAGE = 'm7';
@@ -72,9 +69,12 @@ const PLAYBACK_CONTROLS_POLL_MS = 80;
 const PLAYBACK_CONTROLS_HIDE_FADE_MS = 160;
 const LISTENING_PERSIST_MS = 12000;
 const LISTENING_EXPORT_MAX_BASE64 = 12 * 1024 * 1024;
-const PLAYBACK_ACTIONS = ['previous', 'next', 'toggle', 'play', 'pause', 'shuffle', 'seek', 'like'];
+const PLAYBACK_ACTIONS = ['previous', 'next', 'toggle', 'play', 'pause', 'shuffle', 'loop-next', 'seek', 'like'];
+const LOOP_MODES = ['off', 'all', 'one'];
 const PLAYBACK_CONTROLS_UI_MIN_MS = 150;
 const PLAYBACK_DETAIL_COOLDOWN_MS = 1200;
+const PLAYBACK_CONTROLS_BEAT_MS = 60;
+const PET_REACTION_KINDS = ['dance', 'heart', 'music'];
 
 module.exports = function activate(api) {
   let disposed = false;
@@ -92,6 +92,8 @@ module.exports = function activate(api) {
   let playbackControlsReady = false;
   let playbackControlsVisible = false;
   let playbackControlsPollTimer = null;
+  let playbackControlsBeatTimer = null;
+  let playbackControlsBeatSentKey = '';
   let playbackControlsLayoutTimer = null;
   let playbackControlsHideTimer = null;
   let playbackControlsPeekUntil = 0;
@@ -102,14 +104,21 @@ module.exports = function activate(api) {
   let playbackControlsLastLayoutKey = '';
   let playbackControlsLastUiSentAt = 0;
   let playbackControlsLastUiPosition = 0;
-  let playbackControlsCoverLastSentRev = -1;
   let playbackControlsInteracting = false;
+  let playbackControlsResize = null;
+  let playbackControlsFullscreenHidden = false;
+  const attachedFoliaWindows = new Map();
+  // 以窗口事件为准维护全屏状态：Electron 派发 enter/leave-full-screen 的瞬间
+  // isFullScreen() 可能仍是切换前的值，不能直接在事件回调里读它判断。
+  const nativeFullscreenWindows = new Set();
+  const htmlFullscreenWindows = new Set();
   let playbackDetails = {
     songKey: '',
     queried: false,
     likeReady: false,
     liked: false,
     canLike: false,
+    loopMode: 'off',
     updatedAt: 0,
   };
   let playbackDetailSeq = 0;
@@ -127,17 +136,7 @@ module.exports = function activate(api) {
   let playlistAddPendingId = 0;
   let playlistAddTimer = null;
   let coverArtService = null;
-  let playbackControlsCover = {
-    songKey: '',
-    cacheKey: '',
-    dataUrl: '',
-    rev: 0,
-    pendingCacheKey: '',
-    failedCacheKey: '',
-    failedAt: 0,
-  };
-  let playbackCoverSeq = 0;
-  const PLAYBACK_COVER_RETRY_MS = 60000;
+  let coverSync = null;
   let lastKnownSnapshot = summarizeSnapshot(null);
   let activeMenu = null;
   let dataDir = '';
@@ -150,7 +149,6 @@ module.exports = function activate(api) {
   const beatEngine = new beatLib.BeatEngine();
   const moodEngine = new moodLib.MoodEngine();
   let growthTimer = null;
-  let lastClickProgressAt = 0;
   let customSkinCache = [];
   let skinsRevision = 1;
   let pollTimer = null;
@@ -175,10 +173,6 @@ module.exports = function activate(api) {
   let restMoveTimer = null;
   let petReloadTimer = null;
   let petCrashReloadTimes = [];
-  let weatherService = null;
-  let weatherSnapshot = null;
-  let weatherTimer = null;
-  let weatherLastAppliedKind = '';
   const auxWindowReloadState = {
     manager: { label: 'manager', timer: null, times: [] },
     controls: { label: 'playback controls', timer: null, times: [] },
@@ -299,8 +293,21 @@ module.exports = function activate(api) {
     coverArtService = null;
     api.log.warn('初始化歌曲封面缓存失败', error);
   }
+  // 歌曲封面同步已拆到 main/cover-sync.cjs：主进程只注入窗口 / IPC 能力。
+  coverSync = createCoverSync({
+    isDisposed: () => disposed,
+    getService: () => coverArtService,
+    getLastSnapshot: () => lastKnownSnapshot,
+    fileLog: (message) => fileLog(message),
+    canPushControls: () =>
+      Boolean(playbackControlsWin && !playbackControlsWin.isDestroyed() && !playbackControlsWin.webContents.isLoading()),
+    sendControlsCover: (payload) => sendToPlaybackControls('desktop-controls:cover', payload),
+    canPushPet: () => Boolean(win && !win.isDestroyed() && !win.webContents.isLoading()),
+    sendPetCover: (payload) => sendToPet('desktop-pet:cover', payload),
+    onCoverReady: (summary) => updatePlaybackControlsUI(summary, true),
+  });
   fileLog(
-    `activate version=${MOD_VERSION} stage=${STAGE} dataDir=${dataDir} customSkins=${customSkinCache.length} lyricFont=${config.lyricFontSize} lyricDisplay=${config.lyricDisplay} lyricColor=${config.lyricColor} lulu3d=${config.lulu3d} xiaohe3d=${config.xiaohe3d} autonomy=${config.autonomousBehavior}/${config.autonomousBubble} roam=${config.desktopRoam} beat=${config.beatReactive}/${config.beatIntensity} outfit=${config.luluOutfit} autoOutfit=${config.luluAutoOutfit}/${config.luluOutfitIntervalMin} weatherLink=${config.weatherLink} nickname=${config.petNickname || '-'} dblClick=${config.doubleClickAction} controls=${config.playbackControls}/${config.playbackControlsMode}/${config.playbackControlsPosition}/${config.playbackControlsStyle} mood=${config.moodLink}/${config.moodIntensity}`,
+    `activate version=${MOD_VERSION} stage=${STAGE} dataDir=${dataDir} customSkins=${customSkinCache.length} lyricFont=${config.lyricFontSize} lyricDisplay=${config.lyricDisplay} lyricColor=${config.lyricColor} autonomy=${config.autonomousBehavior}/${config.autonomousBubble} roam=${config.desktopRoam} beat=${config.beatReactive}/${config.beatIntensity} outfit=${config.luluOutfit} autoOutfit=${config.luluAutoOutfit}/${config.luluOutfitIntervalMin} nickname=${config.petNickname || '-'} dblClick=${config.doubleClickAction} controls=${config.playbackControls}/${config.playbackControlsMode}/${config.playbackControlsPosition}/${config.playbackControlsStyle} mood=${config.moodLink}/${config.moodIntensity}`,
   );
 
   // Folia 退出时会关闭所有窗口：必须在 before-quit 标记，避免把"隐藏桌宠"误写进配置。
@@ -436,10 +443,8 @@ module.exports = function activate(api) {
       customSkinCount: customSkinCache.length,
       snapshot,
       visualState: visualState(snapshot),
-      growth: growthLib.growthSummary(growth, now),
       beat: config.beatReactive ? beatSnapshot : beatLib.emptySnapshot(),
       mood,
-      weather: buildWeatherState(now),
       roam: roamSnapshot(),
       rest: restMode,
       clientReady,
@@ -473,12 +478,6 @@ module.exports = function activate(api) {
       skinsRevision: state.skinsRevision,
       snapshot: state.snapshot,
       visualState: state.visualState,
-      growth: {
-        level: state.growth.level,
-        exp: state.growth.exp,
-        companionDays: state.growth.companionDays,
-        interactions: state.growth.interactions,
-      },
       beat: {
         active: state.beat.active,
         level: state.beat.level,
@@ -498,21 +497,13 @@ module.exports = function activate(api) {
       },
       roam: { active: state.roam.active, direction: state.roam.direction, mode: state.roam.mode },
       rest: state.rest,
-      weather: {
-        ok: state.weather.ok,
-        link: state.weather.link,
-        kind: state.weather.kind || '',
-        label: state.weather.label || '',
-        city: state.weather.city || '',
-        temperature: state.weather.temperature,
-        updatedAt: state.weather.updatedAt || 0,
-        appliedKind: state.weather.appliedKind || '',
-      },
       clientReady: state.clientReady,
       rpcReady: state.rpcReady,
     });
     if (!force && key === lastSentKey) return;
     lastSentKey = key;
+    // 封面独立于迷你播放器窗口生命周期：mini 窗口未加载时也要保证 3D 噜噜拿到当前封面。
+    syncPlaybackCover(state.snapshot);
     sendToPet('desktop-pet:state', state);
     updatePlaybackControlsUI(state.snapshot);
   }
@@ -532,8 +523,8 @@ module.exports = function activate(api) {
     try {
       growth = growthLib.saveGrowth(dataDir, growth);
     } catch (error) {
-      api.log.warn('保存成长存档失败', error);
-      fileLog(`save growth failed ${String((error && error.message) || error)}`);
+      api.log.warn('保存陪伴档案失败', error);
+      fileLog(`save companion failed ${String((error && error.message) || error)}`);
     }
   }
 
@@ -581,14 +572,6 @@ module.exports = function activate(api) {
         ? Number(growth.companionDays)
         : 0,
     };
-  }
-
-  function recordGrowth(kind, now = Date.now()) {
-    const next = growthLib.recordEvent(growth, kind, now);
-    if (next === growth) return false;
-    growth = next;
-    persistGrowth();
-    return true;
   }
 
   // ---------- M6：噜噜 3D 小互动 + 桌面定节拍散步（v0.9.8） ----------
@@ -741,8 +724,6 @@ module.exports = function activate(api) {
     const valid = ['pat', 'orange', 'bath'];
     if (!valid.includes(kind)) return { ok: false, error: `unknown interaction: ${kind}` };
     sendToPet('desktop-pet:interaction', { kind, at: Date.now() });
-    const now = Date.now();
-    recordGrowth('click', now);
     fileLog(`interaction ${kind} source=${source}`);
     broadcast(true);
     return { ok: true, kind };
@@ -754,6 +735,16 @@ module.exports = function activate(api) {
     sendToPet('desktop-pet:emote', { kind: 'random', source, at: Date.now() });
     fileLog(`random emote source=${source}`);
     return { ok: true };
+  }
+
+  // 迷你播放器双击封面彩蛋：只触发指定的小动作 + 表情符号，不抢焦点、不打开 Folia。
+  function triggerPetReaction(kind = 'dance', source = 'controls') {
+    const reaction = PET_REACTION_KINDS.includes(kind) ? kind : 'dance';
+    if (!win || win.isDestroyed() || !config.visible) return { ok: false, reaction };
+    if (restMode) setRestMode(false);
+    sendToPet('desktop-pet:emote', { kind: 'reaction', reaction, at: Date.now() });
+    fileLog(`pet reaction ${reaction} source=${source}`);
+    return { ok: true, reaction };
   }
 
   // P4：陪我歇会儿（无计时器）——走到当前屏幕右下角并进入睡眠，再点一次恢复。
@@ -825,73 +816,9 @@ module.exports = function activate(api) {
 
   // ---------- 配置变更与窗口行为 ----------
 
-  // 统一校验来自 Folia 设置页与桌宠设置中心的配置补丁，避免两处校验规则漂移。
+  // 设置补丁的字段白名单与类型校验统一由 lib/config.cjs 负责，applyPatch 继续用 sanitizeConfig 兜底。
   function buildSettingsPatch(patch) {
-    if (!patch || typeof patch !== 'object') return {};
-    const safePatch = {};
-    if (typeof patch.visible === 'boolean') safePatch.visible = patch.visible;
-    if (typeof patch.locked === 'boolean') safePatch.locked = patch.locked;
-    if (typeof patch.alwaysOnTop === 'boolean') safePatch.alwaysOnTop = patch.alwaysOnTop;
-    if (typeof patch.skin === 'string' && isValidSkin(patch.skin)) safePatch.skin = patch.skin;
-    if (typeof patch.lyricBubble === 'boolean') safePatch.lyricBubble = patch.lyricBubble;
-    if (patch.lyricFontSize !== undefined) {
-      safePatch.lyricFontSize = clampSetting(
-        patch.lyricFontSize,
-        LYRIC_FONT_SIZE_MIN,
-        LYRIC_FONT_SIZE_MAX,
-        LYRIC_FONT_SIZE_DEFAULT,
-      );
-    }
-    if (patch.lyricDisplay !== undefined) {
-      safePatch.lyricDisplay = normalizeLyricDisplay(patch.lyricDisplay);
-    }
-    if (patch.lyricColor !== undefined) {
-      safePatch.lyricColor = normalizeLyricColor(patch.lyricColor);
-    }
-    if (typeof patch.lulu3d === 'boolean') safePatch.lulu3d = patch.lulu3d;
-    if (typeof patch.xiaohe3d === 'boolean') safePatch.xiaohe3d = patch.xiaohe3d;
-    if (typeof patch.autonomousBehavior === 'boolean') {
-      safePatch.autonomousBehavior = patch.autonomousBehavior;
-    }
-    if (typeof patch.autonomousBubble === 'boolean') {
-      safePatch.autonomousBubble = patch.autonomousBubble;
-    }
-    if (typeof patch.desktopRoam === 'boolean') safePatch.desktopRoam = patch.desktopRoam;
-    if (typeof patch.beatReactive === 'boolean') safePatch.beatReactive = patch.beatReactive;
-    if (patch.beatIntensity !== undefined) safePatch.beatIntensity = patch.beatIntensity;
-    if (typeof patch.luluOutfit === 'string') safePatch.luluOutfit = outfitsLib.normalizeOutfit(patch.luluOutfit);
-    if (typeof patch.luluAutoOutfit === 'boolean') safePatch.luluAutoOutfit = patch.luluAutoOutfit;
-    if (patch.luluOutfitIntervalMin !== undefined) {
-      safePatch.luluOutfitIntervalMin = outfitsLib.normalizeAutoInterval(patch.luluOutfitIntervalMin);
-    }
-    if (typeof patch.weatherLink === 'boolean') safePatch.weatherLink = patch.weatherLink;
-    if (patch.petNickname !== undefined) safePatch.petNickname = normalizePetNickname(patch.petNickname);
-    if (patch.doubleClickAction !== undefined) {
-      safePatch.doubleClickAction = normalizeDoubleClickAction(patch.doubleClickAction);
-    }
-    if (typeof patch.playbackControls === 'boolean') {
-      safePatch.playbackControls = patch.playbackControls;
-    }
-    if (patch.playbackControlsMode !== undefined) {
-      safePatch.playbackControlsMode = normalizePlaybackControlsMode(patch.playbackControlsMode);
-    }
-    if (patch.playbackControlsPosition !== undefined) {
-      safePatch.playbackControlsPosition = normalizePlaybackControlsPosition(patch.playbackControlsPosition);
-    }
-    if (patch.playbackControlsStyle !== undefined) {
-      safePatch.playbackControlsStyle = normalizePlaybackControlsStyle(patch.playbackControlsStyle);
-    }
-    if (typeof patch.moodLink === 'boolean') safePatch.moodLink = patch.moodLink;
-    if (patch.moodIntensity !== undefined) {
-      safePatch.moodIntensity = clampSetting(
-        patch.moodIntensity,
-        MOOD_INTENSITY_MIN,
-        MOOD_INTENSITY_MAX,
-        MOOD_INTENSITY_DEFAULT,
-      );
-    }
-    if (patch.size !== undefined) safePatch.size = clampSize(patch.size);
-    return safePatch;
+    return sanitizeConfigPatch(patch, getValidSkinIds());
   }
 
   function applyPatch(patch, options = {}) {
@@ -904,18 +831,9 @@ module.exports = function activate(api) {
     if (!isValidSkin(next.skin)) next.skin = previous.skin;
     // 用 lib 的校验兜底，避免外部传入异常字段
     config = sanitizeConfig(next, getValidSkinIds());
-    const weatherJustEnabled = !previous.weatherLink && config.weatherLink;
-    const weatherJustDisabled = previous.weatherLink && !config.weatherLink;
-    if (weatherJustEnabled || weatherJustDisabled) weatherLastAppliedKind = '';
 
     if (config.skin !== previous.skin) {
       fileLog(`skin changed ${previous.skin} -> ${config.skin}`);
-    }
-    if (config.lulu3d !== previous.lulu3d) {
-      fileLog(`lulu3d changed ${previous.lulu3d} -> ${config.lulu3d}`);
-    }
-    if (config.xiaohe3d !== previous.xiaohe3d) {
-      fileLog(`xiaohe3d changed ${previous.xiaohe3d} -> ${config.xiaohe3d}`);
     }
     for (const key of [
       'lyricFontSize',
@@ -929,7 +847,6 @@ module.exports = function activate(api) {
       'luluOutfit',
       'luluAutoOutfit',
       'luluOutfitIntervalMin',
-      'weatherLink',
       'petNickname',
       'doubleClickAction',
       'playbackControls',
@@ -1024,12 +941,6 @@ module.exports = function activate(api) {
     schedulePlaybackControlsUpdate();
     syncPlaybackControls({ force: true });
     broadcast(true);
-    if (weatherJustEnabled) {
-      if (weatherSnapshot && weatherSnapshotFresh(weatherSnapshot)) {
-        applyWeatherOutfit(weatherSnapshot, { force: true, source: 'enabled' });
-      }
-      weatherTick('enabled');
-    }
     // 设置修改后立即落盘，避免仅靠 roam / ready-to-show 等事件顺带保存导致重启后回退。
     persistConfig();
     return { ...config };
@@ -1056,20 +967,6 @@ module.exports = function activate(api) {
     return applyPatch({ lyricBubble: Boolean(enabled) });
   }
 
-  function setLyricFontSize(size) {
-    return applyPatch({
-      lyricFontSize: clampSetting(size, LYRIC_FONT_SIZE_MIN, LYRIC_FONT_SIZE_MAX, LYRIC_FONT_SIZE_DEFAULT),
-    });
-  }
-
-  function setLyricDisplay(value) {
-    return applyPatch({ lyricDisplay: normalizeLyricDisplay(value) });
-  }
-
-  function setLyricColor(value) {
-    return applyPatch({ lyricColor: normalizeLyricColor(value) });
-  }
-
   function setPlaybackControls(enabled) {
     return applyPatch({ playbackControls: Boolean(enabled) });
   }
@@ -1078,170 +975,16 @@ module.exports = function activate(api) {
     return applyPatch({ playbackControlsMode: normalizePlaybackControlsMode(mode) });
   }
 
-  function setPlaybackControlsPosition(position) {
-    return applyPatch({ playbackControlsPosition: normalizePlaybackControlsPosition(position) });
-  }
-
-  function setPlaybackControlsStyle(style) {
-    return applyPatch({ playbackControlsStyle: normalizePlaybackControlsStyle(style) });
-  }
-
   function setMoodLink(enabled) {
     return applyPatch({ moodLink: Boolean(enabled) });
-  }
-
-  function setMoodIntensity(value) {
-    return applyPatch({
-      moodIntensity: clampSetting(value, MOOD_INTENSITY_MIN, MOOD_INTENSITY_MAX, MOOD_INTENSITY_DEFAULT),
-    });
-  }
-
-  function setLulu3d(enabled) {
-    return applyPatch({ lulu3d: Boolean(enabled) });
-  }
-
-  function setXiaohe3d(enabled) {
-    return applyPatch({ xiaohe3d: Boolean(enabled) });
   }
 
   function setLuluOutfit(outfit, meta = {}) {
     const next = outfitsLib.normalizeOutfit(outfit);
     if (next === config.luluOutfit) return { ...config };
     const reason = meta && typeof meta.reason === 'string' && meta.reason ? meta.reason : 'manual';
-    if (reason === 'auto' && config.weatherLink && weatherSnapshot) {
-      const pool = outfitsLib.weatherOutfitPool(weatherSnapshot.kind);
-      if (pool && pool.length && !pool.includes(next)) {
-        fileLog(`luluOutfit auto ignored ${next} not in weather pool kind=${outfitsLib.normalizeWeatherKind(weatherSnapshot.kind)}`);
-        return { ...config };
-      }
-    }
     fileLog(`luluOutfit ${config.luluOutfit} -> ${next} reason=${reason}`);
     return applyPatch({ luluOutfit: next });
-  }
-
-  function setLuluAutoOutfit(enabled) {
-    return applyPatch({ luluAutoOutfit: Boolean(enabled) });
-  }
-
-  function setLuluOutfitIntervalMin(minutes) {
-    return applyPatch({ luluOutfitIntervalMin: outfitsLib.normalizeAutoInterval(minutes) });
-  }
-
-  function setWeatherLink(enabled) {
-    return applyPatch({ weatherLink: Boolean(enabled) });
-  }
-
-  // ---------- 天气联动：IPv4 定位 + Open-Meteo 当前天气 → 噜噜造型 ----------
-
-  function weatherMenuLabel() {
-    if (!weatherSnapshot) {
-      const err = weatherService ? weatherService.getLastError() : '';
-      return err ? '天气：获取失败（可刷新重试）' : '天气：获取中…';
-    }
-    const temp = Number(weatherSnapshot.temperature);
-    const tempLabel = Number.isFinite(temp) ? `${Math.round(temp)}℃` : '';
-    const city = weatherSnapshot.city || '当前位置';
-    return `天气：${weatherSnapshot.label || '--'} ${tempLabel} · ${city}`;
-  }
-
-  function buildWeatherState(now = Date.now()) {
-    if (!weatherSnapshot) {
-      return {
-        ok: false,
-        link: config.weatherLink,
-        appliedKind: weatherLastAppliedKind,
-        error: weatherService ? weatherService.getLastError() : '',
-      };
-    }
-    const updatedAt = Number(weatherSnapshot.updatedAt) || 0;
-    return {
-      ...weatherSnapshot,
-      pool: Array.isArray(weatherSnapshot.pool) ? weatherSnapshot.pool.slice() : [],
-      link: config.weatherLink,
-      stale: Boolean(updatedAt && now - updatedAt >= weatherLib.WEATHER_REFRESH_MS),
-      appliedKind: weatherLastAppliedKind,
-    };
-  }
-
-  function weatherSnapshotFresh(snapshot, now = Date.now()) {
-    const updatedAt = Number(snapshot && snapshot.updatedAt) || 0;
-    return Boolean(updatedAt && now - updatedAt < weatherLib.WEATHER_REFRESH_MS);
-  }
-
-  function applyWeatherOutfit(snapshot, meta = {}) {
-    if (!snapshot) return false;
-    const kind = outfitsLib.normalizeWeatherKind(snapshot.kind);
-    const force = Boolean(meta.force);
-    // 天气联动关闭时不能记下 appliedKind，否则重新打开前后状态会错位。
-    if (!config.weatherLink) return false;
-    if (!force && kind === weatherLastAppliedKind) return false;
-    weatherLastAppliedKind = kind;
-    const source = meta.source || 'weather';
-    const target = outfitsLib.preferredOutfitForWeather(kind);
-    if (!target) {
-      fileLog(`weather outfit kept=${config.luluOutfit} kind=${kind} label=${snapshot.label || ''} source=${source}`);
-      return false;
-    }
-    if (target === config.luluOutfit) {
-      fileLog(`weather outfit match=${target} kind=${kind} city=${snapshot.city || ''} source=${source}`);
-      return false;
-    }
-    fileLog(`weather outfit ${config.luluOutfit} -> ${target} kind=${kind} label=${snapshot.label || ''} city=${snapshot.city || ''} source=${source}`);
-    setLuluOutfit(target, { reason: `weather:${kind}` });
-    return true;
-  }
-
-  async function refreshWeather(reason = 'auto', options = {}) {
-    if (disposed || !weatherService) return { ok: false, error: 'weather unavailable' };
-    const forceLocation = Boolean(options.forceLocation);
-    const result = await weatherService.refresh({ forceLocation, reason });
-    if (disposed) return result;
-    if (result && result.ok && result.snapshot) {
-      weatherSnapshot = result.snapshot;
-      applyWeatherOutfit(weatherSnapshot, { source: reason });
-    } else {
-      fileLog(`weather refresh result reason=${reason} ok=false error=${result && result.error ? result.error : 'unknown'}`);
-    }
-    broadcast(true);
-    return result;
-  }
-
-  function weatherTick(reason = 'interval') {
-    if (disposed || !weatherService || !config.weatherLink) return;
-    if (!weatherService.needsRefresh(Date.now())) return;
-    refreshWeather(reason, { forceLocation: false }).catch((error) => {
-      fileLog(`weather refresh rejected reason=${reason} error=${String((error && error.message) || error)}`);
-    });
-  }
-
-  function initWeather() {
-    if (!dataDir) return;
-    try {
-      weatherService = weatherLib.createWeatherService({
-        dataDir,
-        log: (message) => fileLog(`weather ${message}`),
-      });
-    } catch (error) {
-      weatherService = null;
-      fileLog(`weather service init failed ${String((error && error.message) || error)}`);
-    }
-    weatherSnapshot = weatherService ? weatherService.getSnapshot() : null;
-    if (weatherSnapshot) {
-      const ageSec = Math.round((Date.now() - Number(weatherSnapshot.updatedAt || Date.now())) / 1000);
-      fileLog(`weather cache loaded city=${weatherSnapshot.city} temp=${weatherSnapshot.temperature} code=${weatherSnapshot.weatherCode} label=${weatherSnapshot.label} kind=${weatherSnapshot.kind} outfit=${weatherSnapshot.outfit} ageSec=${ageSec}`);
-    }
-    // 只让 30 分钟内的缓存参与启动换装；过期缓存仅用于展示，等后台刷新成功后再套造型，
-    // 避免离线时被几天前的旧天气永久锁在旧造型。
-    if (config.weatherLink && weatherSnapshot && weatherSnapshotFresh(weatherSnapshot)) {
-      applyWeatherOutfit(weatherSnapshot, { force: true, source: 'cache' });
-    } else {
-      weatherLastAppliedKind = '';
-    }
-    if (weatherTimer) clearInterval(weatherTimer);
-    weatherTimer = setInterval(() => weatherTick('interval'), weatherLib.CHECK_INTERVAL_MS);
-    if (config.weatherLink) {
-      weatherTick('startup');
-    }
   }
 
   function setAutonomousBehavior(enabled) {
@@ -1347,14 +1090,8 @@ module.exports = function activate(api) {
     if (skinsLib.isBuiltinSkin(skinId)) {
       const meta = skinsLib.getBuiltinSkin(__dirname, skinId);
       if (!meta) return null;
-      const skinDir = path.join(__dirname, 'skins', skinId);
-      const assets = {};
-      for (const state of skinsLib.STATES) {
-        const relative = meta.assets[state];
-        if (!relative) continue;
-        assets[state] = pathToFileURL(path.join(skinDir, relative)).href;
-      }
-      return { meta, assets };
+      // 内置噜噜使用实时 3D 模型，不读取也不回退 2D 状态图。
+      return { meta, assets: {} };
     }
     const meta =
       customSkinCache.find((item) => item.id === skinId) ||
@@ -1381,7 +1118,7 @@ module.exports = function activate(api) {
       id: meta.id,
       name: meta.name,
       builtin: Boolean(meta.builtin),
-      mode: meta.mode === 'single' ? 'single' : 'states',
+      mode: meta.builtin ? '3d' : meta.mode === 'single' ? 'single' : 'states',
       active: config.skin === meta.id,
       createdAt: meta.createdAt || null,
       updatedAt: meta.updatedAt || null,
@@ -1505,6 +1242,7 @@ module.exports = function activate(api) {
       roamBlocked = true;
       clearAuxWindowReload('manager');
       fileLog('manager window closed');
+      syncAuxTimers();
     });
     managerWin.webContents.on('console-message', (_event, level, message) => {
       if (level >= 2) fileLog(`manager console[${level}] ${message}`);
@@ -1571,151 +1309,35 @@ module.exports = function activate(api) {
       fileLog(`manager apply-settings ${JSON.stringify(safePatch)}`);
       return managerPayload();
     },
-    'manager:import-single': async () => {
-      const file = await pickImageFile('选择自定义形象图片（单图模式）');
-      if (!file) return { ok: false, cancelled: true };
-      const meta = skinsLib.importSingleImage(dataDir, file);
-      fileLog(`skin import-single id=${meta.id} name=${meta.name}`);
-      return afterSkinMutation({ selectedId: meta.id });
-    },
-    'manager:copy-builtin': async (builtinId) => {
-      const meta = skinsLib.copyBuiltinSkin(dataDir, __dirname, String(builtinId || ''));
-      fileLog(`skin copy-builtin ${builtinId} -> ${meta.id}`);
-      return afterSkinMutation({ selectedId: meta.id });
-    },
-    'manager:copy-custom': async (skinId) => {
-      const meta = skinsLib.copyCustomSkin(dataDir, String(skinId || ''));
-      fileLog(`skin copy-custom ${skinId} -> ${meta.id}`);
-      return afterSkinMutation({ selectedId: meta.id });
-    },
-    'manager:rename': async (payload) => {
-      const id = String((payload && payload.id) || '');
-      const name = payload && payload.name;
-      const meta = skinsLib.renameCustomSkin(dataDir, id, name);
-      fileLog(`skin rename ${id} -> ${meta.name}`);
-      return afterSkinMutation({ selectedId: meta.id });
-    },
-    'manager:replace-single': async (skinId) => {
-      const id = String(skinId || '');
-      const meta = skinsLib.getCustomSkin(dataDir, id);
-      if (!meta) throw new Error('找不到要更新的自定义形象');
-      if (meta.mode !== 'single') throw new Error('当前形象不是单图模式');
-      const file = await pickImageFile('选择新的单图形象图片');
-      if (!file) return { ok: false, cancelled: true };
-      skinsLib.replaceSingleImage(dataDir, id, file);
-      fileLog(`skin replace-single ${id}`);
-      return afterSkinMutation({ selectedId: id });
-    },
-    'manager:convert-to-states': async (skinId) => {
-      const id = String(skinId || '');
-      skinsLib.convertToStates(dataDir, id);
-      fileLog(`skin convert-to-states ${id}`);
-      return afterSkinMutation({ selectedId: id });
-    },
-    'manager:set-state-image': async (payload) => {
-      const id = String((payload && payload.id) || '');
-      const state = String((payload && payload.state) || '');
-      if (!skinsLib.STATES.includes(state)) throw new Error('未知的状态类型');
-      const meta = skinsLib.getCustomSkin(dataDir, id);
-      if (!meta) throw new Error('找不到要更新的自定义形象');
-      const file = await pickImageFile(`选择「${skinsLib.STATE_LABELS[state]}」状态图片`);
-      if (!file) return { ok: false, cancelled: true };
-      skinsLib.setStateAsset(dataDir, id, state, file);
-      fileLog(`skin set-state ${id} ${state}`);
-      return afterSkinMutation({ selectedId: id });
-    },
-    'manager:clear-state': async (payload) => {
-      const id = String((payload && payload.id) || '');
-      const state = String((payload && payload.state) || '');
-      skinsLib.clearStateAsset(dataDir, id, state);
-      fileLog(`skin clear-state ${id} ${state}`);
-      return afterSkinMutation({ selectedId: id });
-    },
-    'manager:delete-skin': async (skinId) => {
-      const id = String(skinId || '');
-      if (!skinsLib.isValidCustomId(id)) throw new Error('只能删除自定义形象');
-      if (!skinsLib.getCustomSkin(dataDir, id)) throw new Error('找不到要删除的自定义形象');
-      const wasActive = config.skin === id;
-      skinsLib.deleteCustomSkin(dataDir, id);
-      fileLog(`skin delete ${id} active=${wasActive}`);
-      reloadSkins(true);
-      if (wasActive) {
-        applyPatch({ skin: DEFAULT_CONFIG.skin });
-      } else {
-        broadcast(true);
-      }
-      return managerPayload({
-        deletedId: id,
-        ...(wasActive ? { selectedId: DEFAULT_CONFIG.skin } : {}),
-      });
-    },
-    'manager:activate': async (skinId) => {
-      const id = String(skinId || '');
-      if (!isValidSkin(id)) throw new Error('找不到要切换的形象');
-      setSkin(id);
-      fileLog(`manager activate ${id}`);
+    'manager:reset-settings': async () => {
+      // 恢复默认设置：保留当前形象与窗口位置，其余设置与迷你播放器自定义尺寸回到默认值。
+      const resetPatch = buildSettingsPatch({ ...DEFAULT_CONFIG, skin: config.skin });
+      applyPatch({ ...resetPatch, playbackControlsSize: null });
+      fileLog('manager reset-settings defaults');
       return managerPayload();
     },
-    'manager:open-folder': async () => {
-      if (!dataDir) throw new Error('数据目录不可用');
-      const root = skinsLib.getCustomSkinsRoot(dataDir);
-      fs.mkdirSync(root, { recursive: true });
-      const error = await shell.openPath(root);
-      if (error) throw new Error(error);
-      return { ok: true };
-    },
-    'manager:listening-report': async (weekOffset) => ({
-      ok: true,
-      report: managerListeningReport({ weekOffset }),
+    ...createManagerIpcHandlers({
+      skinsLib,
+      app,
+      dialog,
+      shell,
+      listeningLib,
+      DEFAULT_CONFIG,
+      LISTENING_EXPORT_MAX_BASE64,
+      getDataDir: () => dataDir,
+      getConfig: () => config,
+      getManagerWindow: () => managerWin,
+      pickImageFile,
+      afterSkinMutation,
+      fileLog,
+      reloadSkins,
+      broadcast,
+      managerPayload,
+      isValidSkin,
+      setSkin,
+      applyPatch,
+      managerListeningReport,
     }),
-    'manager:export-listening-report': async (payload) => {
-      const info = payload && typeof payload === 'object' ? payload : {};
-      const dataUrl = typeof info.png === 'string' ? info.png : '';
-      const prefix = 'data:image/png;base64,';
-      if (!dataUrl.startsWith(prefix)) throw new Error('周报图片格式不正确');
-      const base64 = dataUrl.slice(prefix.length);
-      if (!base64 || base64.length > LISTENING_EXPORT_MAX_BASE64) {
-        throw new Error('周报图片体积超出限制');
-      }
-      const buffer = Buffer.from(base64, 'base64');
-      if (
-        buffer.length < 8 ||
-        buffer.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a'
-      ) {
-        throw new Error('周报图片不是有效的 PNG');
-      }
-      const rawName = String(info.filename || '')
-        .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '')
-        .trim()
-        .slice(0, 80);
-      let suggestion = rawName || `桌宠听歌周报-${listeningLib.dateKey()}`;
-      if (!suggestion.toLowerCase().endsWith('.png')) suggestion += '.png';
-      let defaultDir = '';
-      try {
-        defaultDir = app.getPath('pictures');
-      } catch {
-        defaultDir = dataDir || '';
-      }
-      const options = {
-        title: '导出听歌陪伴周报',
-        defaultPath: defaultDir ? path.join(defaultDir, suggestion) : suggestion,
-        filters: [{ name: 'PNG 图片', extensions: ['png'] }],
-      };
-      const parent = managerWin && !managerWin.isDestroyed() ? managerWin : undefined;
-      const result = parent
-        ? await dialog.showSaveDialog(parent, options)
-        : await dialog.showSaveDialog(options);
-      if (!result || result.canceled || !result.filePath) {
-        return { ok: false, cancelled: true };
-      }
-      const filePath = result.filePath.toLowerCase().endsWith('.png')
-        ? result.filePath
-        : `${result.filePath}.png`;
-      fs.mkdirSync(path.dirname(filePath), { recursive: true });
-      fs.writeFileSync(filePath, buffer);
-      fileLog(`listening report exported bytes=${buffer.length}`);
-      return { ok: true, filePath, filename: path.basename(filePath) };
-    },
   };
 
   // ---------- 播放控制：悬浮控制条 + 右键子菜单 + Folia RPC 桥接 ----------
@@ -1779,12 +1401,14 @@ module.exports = function activate(api) {
   }
 
   function resetPlaybackDetails(songKey) {
+    const previousLoopMode = LOOP_MODES.includes(playbackDetails.loopMode) ? playbackDetails.loopMode : 'off';
     playbackDetails = {
       songKey: String(songKey || ''),
       queried: false,
       likeReady: false,
       liked: false,
       canLike: false,
+      loopMode: previousLoopMode,
       updatedAt: 0,
     };
     playbackDetailSeq += 1;
@@ -1807,113 +1431,42 @@ module.exports = function activate(api) {
     }
   }
 
+  // 歌曲封面状态机已拆到 main/cover-sync.cjs，这里保留主进程内的薄封装以复用现有调用点。
   function coverSongKeyOfSnapshot(snapshot) {
-    const summary = snapshot && typeof snapshot === 'object' ? snapshot : summarizeSnapshot(null);
-    if (!summary.song && !summary.songId) return '';
-    return `${songKeyOfSnapshot(summary)}\u0000${String(summary.source || '')}\u0000${String(summary.songId || '')}`;
+    return coverSync.coverSongKeyOfSnapshot(snapshot);
   }
 
   function resetPlaybackCover(songKey = '') {
-    playbackCoverSeq += 1;
-    playbackControlsCover = {
-      songKey: String(songKey || ''),
-      cacheKey: '',
-      dataUrl: '',
-      rev: playbackControlsCover.rev + 1,
-      pendingCacheKey: '',
-      failedCacheKey: '',
-      failedAt: 0,
-    };
+    return coverSync.resetPlaybackCover(songKey);
   }
 
-  // 封面独立于播放状态：切歌时立即清空旧封面并尝试读缓存 / 拉取；失败冷却 60 秒后再试。
   function ensurePlaybackCoverForSnapshot(snapshot) {
-    const summary = snapshot && typeof snapshot === 'object' ? snapshot : summarizeSnapshot(null);
-    const songKey = coverSongKeyOfSnapshot(summary);
-    if (playbackControlsCover.songKey !== songKey) resetPlaybackCover(songKey);
-    if (!songKey || !coverArtService) return;
-    const info = coverArtService.describe(summary);
-    if (!info.cacheKey || info.fetchKind === 'none' || info.fetchKind === 'unsupported') return;
-    if (playbackControlsCover.cacheKey === info.cacheKey && playbackControlsCover.dataUrl) return;
-    if (playbackControlsCover.pendingCacheKey === info.cacheKey) return;
-    const now = Date.now();
-    if (
-      playbackControlsCover.failedCacheKey === info.cacheKey &&
-      now - playbackControlsCover.failedAt < PLAYBACK_COVER_RETRY_MS
-    ) {
-      return;
-    }
-    const cached = coverArtService.getCached(summary);
-    if (cached) {
-      playbackCoverSeq += 1;
-      playbackControlsCover = {
-        ...playbackControlsCover,
-        songKey,
-        cacheKey: info.cacheKey,
-        dataUrl: cached,
-        rev: playbackControlsCover.rev + 1,
-        pendingCacheKey: '',
-        failedCacheKey: '',
-        failedAt: 0,
-      };
-      return;
-    }
-    const seq = ++playbackCoverSeq;
-    playbackControlsCover.pendingCacheKey = info.cacheKey;
-    coverArtService
-      .resolve(summary)
-      .then((result) => {
-        if (disposed || seq !== playbackCoverSeq) return;
-        const currentSnapshot = lastKnownSnapshot || summarizeSnapshot(null);
-        if (coverSongKeyOfSnapshot(currentSnapshot) !== songKey) return;
-        if (!result || !result.dataUrl) {
-          playbackControlsCover = {
-            ...playbackControlsCover,
-            pendingCacheKey: '',
-            failedCacheKey: info.cacheKey,
-            failedAt: Date.now(),
-          };
-          return;
-        }
-        playbackControlsCover = {
-          songKey,
-          cacheKey: result.cacheKey,
-          dataUrl: result.dataUrl,
-          rev: playbackControlsCover.rev + 1,
-          pendingCacheKey: '',
-          failedCacheKey: '',
-          failedAt: 0,
-        };
-        fileLog(`cover ready key=${result.cacheKey} fromCache=${Boolean(result.fromCache)} bytes=${result.dataUrl.length}`);
-        updatePlaybackControlsUI(lastKnownSnapshot || currentSnapshot, true);
-      })
-      .catch((error) => {
-        if (seq !== playbackCoverSeq) return;
-        playbackControlsCover = {
-          ...playbackControlsCover,
-          pendingCacheKey: '',
-          failedCacheKey: info.cacheKey,
-          failedAt: Date.now(),
-        };
-        fileLog(`cover failed key=${info.cacheKey} error=${String((error && error.message) || error).slice(0, 160)}`);
-      });
+    return coverSync.ensurePlaybackCoverForSnapshot(snapshot);
   }
 
   function pushPlaybackControlsCover(snapshot) {
-    if (!playbackControlsWin || playbackControlsWin.isDestroyed()) return;
-    if (playbackControlsWin.webContents.isLoading()) return;
-    const summary = snapshot && typeof snapshot === 'object' ? snapshot : summarizeSnapshot(null);
-    const belongs = Boolean(coverSongKeyOfSnapshot(summary)) && playbackControlsCover.songKey === coverSongKeyOfSnapshot(summary);
-    const payload = {
-      rev: belongs ? playbackControlsCover.rev : 0,
-      cacheKey: belongs ? playbackControlsCover.cacheKey : '',
-      cover: belongs ? playbackControlsCover.dataUrl : '',
-    };
-    if (payload.rev === playbackControlsCoverLastSentRev) return;
-    playbackControlsCoverLastSentRev = payload.rev;
-    sendToPlaybackControls('desktop-controls:cover', payload);
+    return coverSync.pushPlaybackControlsCover(snapshot);
   }
 
+  function buildPetCoverPayload(snapshot) {
+    return coverSync.buildPetCoverPayload(snapshot);
+  }
+
+  function pushPlaybackCoverToPet(snapshot) {
+    return coverSync.pushPlaybackCoverToPet(snapshot);
+  }
+
+  function syncPlaybackCover(snapshot) {
+    return coverSync.syncPlaybackCover(snapshot);
+  }
+
+  function resetPlaybackControlsCoverDedupe() {
+    coverSync.resetPlaybackControlsCoverDedupe();
+  }
+
+  function resetPetPlaybackCoverDedupe() {
+    coverSync.resetPetCoverDedupe();
+  }
   // ---------- 0.9.7 迷你播放器「收藏到歌单」：面板状态、60 秒缓存、超时与切歌保护 ----------
 
   function createPlaylistPanelState(placement = 'up') {
@@ -2289,6 +1842,12 @@ module.exports = function activate(api) {
     return { ok: true };
   }
 
+  function playbackLoopLabel(mode) {
+    if (mode === 'all') return '列表循环';
+    if (mode === 'one') return '单曲循环';
+    return '顺序播放';
+  }
+
   function buildPlaybackMenu() {
     const snapshot = lastKnownSnapshot || summarizeSnapshot(null);
     ensurePlaybackDetailsForSnapshot(snapshot, true);
@@ -2321,6 +1880,10 @@ module.exports = function activate(api) {
           label: '打乱队列',
           click: () => dispatchPlaybackAction('shuffle', 'menu'),
         },
+        {
+          label: `播放模式：${playbackLoopLabel(playbackDetails.loopMode)}`,
+          click: () => dispatchPlaybackAction('loop-next', 'menu'),
+        },
         { type: 'separator' },
         {
           label: '悬浮播放控制条',
@@ -2345,9 +1908,64 @@ module.exports = function activate(api) {
     }
   }
 
+  // 迷你播放器节拍小柱：复用节拍引擎旁路分析结果（不读麦克风），控制条可见时每 60ms 推送一次平滑等级。
+  function playbackControlsBeatPayload() {
+    const empty = { active: false, level: 0, pulse: 0, bass: 0, bpm: 0 };
+    if (!config.beatReactive) return empty;
+    const snapshot = lastKnownSnapshot || summarizeSnapshot(null);
+    if (!snapshot || snapshot.state !== 'playing') return empty;
+    const beat = beatEngine.snapshot(Date.now());
+    const clamp01 = (value) => {
+      const number = Number(value);
+      return Number.isFinite(number) ? Math.min(1, Math.max(0, number)) : 0;
+    };
+    return {
+      active: Boolean(beat && beat.active && (clamp01(beat.level) > 0.015 || clamp01(beat.bass) > 0.02)),
+      level: Number(clamp01(beat && beat.level).toFixed(3)),
+      pulse: Number(clamp01(beat && beat.pulse).toFixed(3)),
+      bass: Number(clamp01(beat && beat.bass).toFixed(3)),
+      bpm: Math.max(0, Math.round(Number(beat && beat.bpm) || 0)),
+    };
+  }
+
+  function pushPlaybackControlsBeat(force = false) {
+    if (disposed || !playbackControlsWin || playbackControlsWin.isDestroyed()) return;
+    if (!playbackControlsReady || playbackControlsWin.webContents.isLoading()) return;
+    if (!playbackControlsVisible && !force) return;
+    const payload = playbackControlsBeatPayload();
+    const key = `${payload.active ? 1 : 0}|${payload.level.toFixed(2)}|${payload.pulse.toFixed(2)}|${payload.bass.toFixed(2)}|${payload.bpm}`;
+    if (!force && key === playbackControlsBeatSentKey) return;
+    playbackControlsBeatSentKey = key;
+    sendToPlaybackControls('desktop-controls:beat', payload);
+  }
+
+  function startPlaybackControlsBeatLoop() {
+    if (disposed || playbackControlsBeatTimer) return;
+    pushPlaybackControlsBeat(true);
+    playbackControlsBeatTimer = setInterval(() => {
+      if (disposed) return;
+      if (!playbackControlsVisible) return;
+      pushPlaybackControlsBeat(false);
+    }, PLAYBACK_CONTROLS_BEAT_MS);
+  }
+
+  function stopPlaybackControlsBeatLoop(sendIdle = false) {
+    if (playbackControlsBeatTimer) {
+      clearInterval(playbackControlsBeatTimer);
+      playbackControlsBeatTimer = null;
+    }
+    if (sendIdle) {
+      playbackControlsBeatSentKey = '';
+      pushPlaybackControlsBeat(true);
+    } else {
+      playbackControlsBeatSentKey = '';
+    }
+  }
+
   function playbackControlsLayout() {
-    const width = playbackControlsLib.WIDTH;
-    const height = playbackControlsLib.HEIGHT;
+    const customSize = playbackControlsLib.normalizeCustomSize(config.playbackControlsSize);
+    const width = customSize ? customSize.width : playbackControlsLib.WIDTH;
+    const height = customSize ? customSize.height : playbackControlsLib.HEIGHT;
     if (!win || win.isDestroyed()) {
       return { x: 0, y: 0, width, height, side: 'bottom' };
     }
@@ -2367,6 +1985,9 @@ module.exports = function activate(api) {
       bubbleBounds,
       preference: config.playbackControlsPosition,
       gap: PLAYBACK_CONTROLS_GAP,
+      width,
+      height,
+      lockWidth: Boolean(customSize),
     });
   }
 
@@ -2379,7 +2000,9 @@ module.exports = function activate(api) {
     } catch {
       area = { x: 0, y: 0, width: 1280, height: 720 };
     }
-    const expanded = playbackControlsLib.expandPlaybackControlsLayout(base, {
+    // 歌单面板只临时占用标准 90px 控制条之外的空间；关闭后仍恢复自定义高度。
+    const panelBase = { ...base, height: playbackControlsLib.HEIGHT };
+    const expanded = playbackControlsLib.expandPlaybackControlsLayout(panelBase, {
       panelHeight: playbackControlsLib.PANEL_MAX_HEIGHT,
       area,
     });
@@ -2388,6 +2011,7 @@ module.exports = function activate(api) {
 
   function updatePlaybackControlsLayout(force = false) {
     if (!playbackControlsWin || playbackControlsWin.isDestroyed()) return;
+    if (playbackControlsResize) return;
     const computed = currentPlaybackControlsLayout();
     const layout = computed.layout;
     const placement = playlistPanel.open ? computed.placement : 'up';
@@ -2421,6 +2045,108 @@ module.exports = function activate(api) {
     }, 16);
   }
 
+  function resetPlaybackControlsSize() {
+    if (playbackControlsResize) return;
+    if (config.playbackControlsSize != null) {
+      config.playbackControlsSize = null;
+      persistConfig();
+      playbackControlsLastLayoutKey = '';
+      fileLog('controls size reset auto');
+    }
+    updatePlaybackControlsLayout(true);
+  }
+
+  function onPlaybackControlsResize(event, payload) {
+    if (!isPlaybackControlsSender(event)) return;
+    if (!playbackControlsWin || playbackControlsWin.isDestroyed()) return;
+    const data = payload && typeof payload === 'object' ? payload : {};
+    const phase = String(data.phase || '');
+    if (phase === 'reset') {
+      resetPlaybackControlsSize();
+      return;
+    }
+    if (phase === 'start') {
+      if (playbackControlsResize) return;
+      const edge = playbackControlsLib.normalizeResizeEdge(data.edge);
+      if (!edge) return;
+      if (playlistPanel.open) closePlaylistPanel('resize');
+      let bounds;
+      try {
+        bounds = playbackControlsWin.getBounds();
+      } catch {
+        return;
+      }
+      playbackControlsResize = {
+        edge,
+        startBounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
+        startX: Number(data.screenX) || 0,
+        startY: Number(data.screenY) || 0,
+      };
+      playbackControlsInteracting = true;
+      playbackControlsHideAt = 0;
+      if (playbackControlsVisible) updatePlaybackControlsVisibility(true);
+      fileLog(`controls resize start edge=${edge} bounds=${bounds.x},${bounds.y},${bounds.width},${bounds.height}`);
+      return;
+    }
+    const state = playbackControlsResize;
+    if (!state) return;
+    const dx = (Number(data.screenX) || 0) - state.startX;
+    const dy = (Number(data.screenY) || 0) - state.startY;
+    const area = displayWorkAreaFor(state.startBounds);
+    const next = playbackControlsLib.resizePlaybackBounds(state.startBounds, state.edge, dx, dy, area);
+    if (phase === 'move') {
+      try {
+        const current = playbackControlsWin.getBounds();
+        if (current.x !== next.x || current.y !== next.y || current.width !== next.width || current.height !== next.height) {
+          playbackControlsWin.setBounds(next);
+        }
+      } catch (error) {
+        api.log.warn('调整播放控制条大小失败', error);
+      }
+      playbackControlsLastLayoutKey = '';
+      return;
+    }
+    if (phase === 'end') {
+      playbackControlsResize = null;
+      const changed =
+        next.x !== state.startBounds.x ||
+        next.y !== state.startBounds.y ||
+        next.width !== state.startBounds.width ||
+        next.height !== state.startBounds.height;
+      if (!changed) {
+        playbackControlsLastLayoutKey = '';
+        playbackControlsInteracting = false;
+        fileLog(`controls resize noop edge=${state.edge}`);
+        updatePlaybackControlsLayout(true);
+        return;
+      }
+      try {
+        playbackControlsWin.setBounds(next);
+      } catch (error) {
+        api.log.warn('保存播放控制条大小失败', error);
+      }
+      const sameAsDefault = next.width === playbackControlsLib.WIDTH && next.height === playbackControlsLib.HEIGHT;
+      const size = sameAsDefault ? null : playbackControlsLib.normalizeCustomSize({ width: next.width, height: next.height });
+      config.playbackControlsSize = size;
+      persistConfig();
+      playbackControlsLastLayoutKey = '';
+      playbackControlsInteracting = false;
+      fileLog(`controls resize end edge=${state.edge} bounds=${next.x},${next.y},${next.width},${next.height} size=${size ? `${size.width}x${size.height}` : 'auto'}`);
+      updatePlaybackControlsLayout(true);
+      return;
+    }
+    if (phase === 'cancel') {
+      playbackControlsResize = null;
+      try {
+        playbackControlsWin.setBounds(state.startBounds);
+      } catch {}
+      playbackControlsLastLayoutKey = '';
+      playbackControlsInteracting = false;
+      fileLog(`controls resize cancel edge=${state.edge}`);
+      updatePlaybackControlsLayout(true);
+    }
+  }
+
   function updatePlaybackControlsUI(snapshot, force = false) {
     if (!playbackControlsWin || playbackControlsWin.isDestroyed()) return;
     if (playbackControlsWin.webContents.isLoading()) return;
@@ -2432,20 +2158,27 @@ module.exports = function activate(api) {
     ensurePlaybackDetailsForSnapshot(summary, true);
     ensurePlaybackCoverForSnapshot(summary);
     pushPlaybackControlsCover(summary);
+    pushPlaybackCoverToPet(summary);
     const now = Date.now();
     const duration = Math.max(0, Number(summary.duration) || 0);
     const position = Math.max(0, Number(summary.position) || 0);
     const mood = moodEngine.getState();
     const moodActive = Boolean(mood && mood.active && playing);
     const playlistControl = updatePlaybackPlaylistControl(summary);
+    const lyric = String(summary.lyric || '').trim().slice(0, 120);
+    const lyricBubble = config.lyricBubble !== false;
+    const loopMode = LOOP_MODES.includes(playbackDetails.loopMode) ? playbackDetails.loopMode : 'off';
     const payload = {
       playing,
       state: ['playing', 'paused', 'stopped'].includes(summary.state) ? summary.state : 'stopped',
       song,
       artist,
+      lyric,
+      lyricBubble,
       style: normalizePlaybackControlsStyle(config.playbackControlsStyle),
       position,
       duration,
+      loopMode,
       mood: mood
         ? {
             active: moodActive,
@@ -2459,6 +2192,7 @@ module.exports = function activate(api) {
       liked: playbackDetails.songKey === songKey ? playbackDetails.liked : false,
       canLike: playbackDetails.songKey === songKey && playbackDetails.likeReady && playbackDetails.canLike,
       likeReady: playbackDetails.songKey === songKey && playbackDetails.likeReady,
+      alwaysVisible: playbackControlsLib.isAlwaysVisibleMode(config.playbackControlsMode),
       canPlaylist: playlistControl.canPlaylist,
       playlistLabel: playlistControl.playlistLabel,
     };
@@ -2467,12 +2201,16 @@ module.exports = function activate(api) {
       state: payload.state,
       song: payload.song,
       artist: payload.artist,
+      lyric: payload.lyric,
+      lyricBubble: payload.lyricBubble,
       style: payload.style,
       duration: Math.round(payload.duration * 10),
+      loopMode: payload.loopMode,
       mood: payload.mood ? [payload.mood.active, payload.mood.id, payload.mood.label, payload.mood.color, payload.mood.bpm] : null,
       liked: payload.liked,
       canLike: payload.canLike,
       likeReady: payload.likeReady,
+      alwaysVisible: payload.alwaysVisible,
       canPlaylist: payload.canPlaylist,
       playlistLabel: payload.playlistLabel,
     });
@@ -2514,8 +2252,135 @@ module.exports = function activate(api) {
     }
   }
 
+  function isOwnWindow(candidate) {
+    return Boolean(
+      candidate &&
+        (candidate === win ||
+          candidate === managerWin ||
+          candidate === bubbleWin ||
+          candidate === playbackControlsWin),
+    );
+  }
+
+  function attachFoliaWindowFullscreen(target) {
+    if (!target || target.isDestroyed() || isOwnWindow(target) || attachedFoliaWindows.has(target)) return;
+    const update = () => syncFoliaFullscreen();
+    const onEnter = () => {
+      nativeFullscreenWindows.add(target);
+      update();
+    };
+    const onLeave = () => {
+      nativeFullscreenWindows.delete(target);
+      update();
+    };
+    const onEnterHtml = () => {
+      htmlFullscreenWindows.add(target);
+      update();
+    };
+    const onLeaveHtml = () => {
+      htmlFullscreenWindows.delete(target);
+      update();
+    };
+    const onClosed = () => {
+      detachFoliaWindowFullscreen(target);
+      syncFoliaFullscreen();
+    };
+    try {
+      target.on('enter-full-screen', onEnter);
+      target.on('leave-full-screen', onLeave);
+      target.on('closed', onClosed);
+      target.webContents.on('enter-html-full-screen', onEnterHtml);
+      target.webContents.on('leave-html-full-screen', onLeaveHtml);
+      if (target.isFullScreen()) nativeFullscreenWindows.add(target);
+      attachedFoliaWindows.set(target, {
+        cleanup: () => {
+          try {
+            target.removeListener('enter-full-screen', onEnter);
+            target.removeListener('leave-full-screen', onLeave);
+            target.removeListener('closed', onClosed);
+            target.webContents.removeListener('enter-html-full-screen', onEnterHtml);
+            target.webContents.removeListener('leave-html-full-screen', onLeaveHtml);
+          } catch {
+            // 窗口销毁后监听自动释放
+          }
+        },
+      });
+    } catch (error) {
+      fileLog(`fullscreen watch attach failed ${String((error && error.message) || error)}`);
+    }
+  }
+
+  function detachFoliaWindowFullscreen(target) {
+    nativeFullscreenWindows.delete(target);
+    htmlFullscreenWindows.delete(target);
+    const entry = attachedFoliaWindows.get(target);
+    if (entry) entry.cleanup();
+    attachedFoliaWindows.delete(target);
+  }
+
+  function syncFoliaFullscreen() {
+    if (disposed) return;
+    let active = false;
+    for (const target of attachedFoliaWindows.keys()) {
+      if (!target || target.isDestroyed() || isOwnWindow(target)) continue;
+      if (nativeFullscreenWindows.has(target) || htmlFullscreenWindows.has(target)) {
+        active = true;
+        break;
+      }
+    }
+    if (active === playbackControlsFullscreenHidden) return;
+    playbackControlsFullscreenHidden = active;
+    fileLog(`folia fullscreen=${active} hide playback controls`);
+    if (active) {
+      playbackControlsHideAt = 0;
+      hidePlaybackControls({ immediate: true });
+    } else {
+      updatePlaybackControlsVisibility(true);
+    }
+  }
+
+  function initFullscreenWatch() {
+    try {
+      const windows = BrowserWindow.getAllWindows();
+      for (const target of windows) {
+        if (!isOwnWindow(target)) attachFoliaWindowFullscreen(target);
+      }
+    } catch (error) {
+      fileLog(`fullscreen watch init failed ${String((error && error.message) || error)}`);
+    }
+    try {
+      app.on('browser-window-created', onBrowserWindowCreated);
+    } catch {
+      // 忽略
+    }
+    syncFoliaFullscreen();
+  }
+
+  function onBrowserWindowCreated(_event, target) {
+    // 延迟一拍：此时我们自己的辅助窗口可能刚完成赋值，避免误把迷你播放器当作 Folia 主窗口监听。
+    setImmediate(() => {
+      if (disposed || !target || target.isDestroyed()) return;
+      if (isOwnWindow(target)) return;
+      attachFoliaWindowFullscreen(target);
+      syncFoliaFullscreen();
+    });
+  }
+
+  function disposeFullscreenWatch() {
+    try {
+      app.removeListener('browser-window-created', onBrowserWindowCreated);
+    } catch {
+      // 忽略
+    }
+    for (const target of [...attachedFoliaWindows.keys()]) detachFoliaWindowFullscreen(target);
+    nativeFullscreenWindows.clear();
+    htmlFullscreenWindows.clear();
+    playbackControlsFullscreenHidden = false;
+  }
+
   function showPlaybackControls() {
-    if (disposed || !playbackControlsWin || playbackControlsWin.isDestroyed() || !playbackControlsReady) return;
+    if (disposed || playbackControlsFullscreenHidden) return;
+    if (!playbackControlsWin || playbackControlsWin.isDestroyed() || !playbackControlsReady) return;
     if (playbackControlsHideTimer) {
       clearTimeout(playbackControlsHideTimer);
       playbackControlsHideTimer = null;
@@ -2538,13 +2403,19 @@ module.exports = function activate(api) {
     if (!wasVisible) {
       updatePlaybackControlsUI(lastKnownSnapshot, true);
     }
+    startPlaybackControlsBeatLoop();
     requestPlaybackDetails();
   }
 
   function hidePlaybackControls(options = {}) {
     const immediate = Boolean(options && options.immediate);
+    if (playbackControlsResize) {
+      playbackControlsResize = null;
+      playbackControlsInteracting = false;
+    }
     if (!playbackControlsWin || playbackControlsWin.isDestroyed()) {
       playbackControlsVisible = false;
+      stopPlaybackControlsBeatLoop();
       resetPlaylistPanelState();
       return;
     }
@@ -2560,6 +2431,7 @@ module.exports = function activate(api) {
       return;
     }
     playbackControlsVisible = false;
+    stopPlaybackControlsBeatLoop();
     sendToPlaybackControls('desktop-controls:visibility', { visible: false });
     if (playbackControlsHideTimer) {
       clearTimeout(playbackControlsHideTimer);
@@ -2594,7 +2466,8 @@ module.exports = function activate(api) {
         win.isVisible() &&
         config.visible &&
         config.playbackControls &&
-        !config.locked,
+        !config.locked &&
+        !playbackControlsFullscreenHidden,
     );
     if (!available) {
       playbackControlsHideAt = 0;
@@ -2720,16 +2593,19 @@ module.exports = function activate(api) {
     playbackControlsLastLayoutKey = '';
     playbackControlsLastUiSentAt = 0;
     playbackControlsWin.on('closed', () => {
+      stopPlaybackControlsBeatLoop();
       playbackControlsWin = null;
       playbackControlsReady = false;
       playbackControlsVisible = false;
       playbackControlsInteracting = false;
+      playbackControlsResize = null;
       playbackControlsLastUiKey = '';
       playbackControlsLastLayoutKey = '';
       playbackControlsLastUiSentAt = 0;
-      playbackControlsCoverLastSentRev = -1;
+      resetPlaybackControlsCoverDedupe();
       resetPlaylistPanelState();
       clearAuxWindowReload('controls');
+      syncAuxTimers();
     });
     playbackControlsWin.webContents.on('did-finish-load', () => {
       if (disposed || !playbackControlsWin || playbackControlsWin.isDestroyed()) return;
@@ -2737,7 +2613,7 @@ module.exports = function activate(api) {
       playbackControlsInteracting = false;
       playbackControlsLastUiKey = '';
       playbackControlsLastUiSentAt = 0;
-      playbackControlsCoverLastSentRev = -1;
+      resetPlaybackControlsCoverDedupe();
       resetPlaylistPanelState();
       lastKnownSnapshot = readSnapshot();
       updatePlaybackControlsLayout(true);
@@ -2745,14 +2621,16 @@ module.exports = function activate(api) {
       pushPlaybackPlaylistPanel();
       fileLog(`playback controls did-finish-load bounds=${JSON.stringify(playbackControlsWin.getBounds())}`);
       syncPlaybackControls({ force: true });
+      syncAuxTimers();
     });
     playbackControlsWin.webContents.on('render-process-gone', (_event, details) => {
+      stopPlaybackControlsBeatLoop();
       playbackControlsReady = false;
       playbackControlsVisible = false;
       playbackControlsInteracting = false;
       playbackControlsLastUiKey = '';
       playbackControlsLastUiSentAt = 0;
-      playbackControlsCoverLastSentRev = -1;
+      resetPlaybackControlsCoverDedupe();
       resetPlaylistPanelState();
       try {
         if (playbackControlsWin && !playbackControlsWin.isDestroyed()) playbackControlsWin.hide();
@@ -2762,6 +2640,7 @@ module.exports = function activate(api) {
       fileLog(`playback controls render-process-gone ${JSON.stringify(details)}`);
       // 隐藏后按限频策略自动重载；加载完成时 did-finish-load 会重新同步当前歌曲与可见性。
       scheduleAuxWindowReload('controls', () => playbackControlsWin, details);
+      syncAuxTimers();
     });
     playbackControlsWin.webContents.on('console-message', (_event, level, message) => {
       if (level >= 2) fileLog(`playback controls console[${level}] ${message}`);
@@ -2779,220 +2658,28 @@ module.exports = function activate(api) {
     roamBlocked = true;
     if (roamState) cancelRoam('menu');
     menuOpen = true;
-    const nextSkin = nextSkinId(config.skin);
     const nextSize = nextSizePreset(config.size);
     const now = Date.now();
-    const growInfo = growthLib.growthSummary(growth, now);
-    const interactionMenu = config.skin === 'xiaohe' || config.skin === 'lulu'
-      ? {
-          label: config.skin === 'xiaohe' ? '和小核互动' : '和噜噜互动',
-          submenu: [
-            {
-              label: '摸摸头',
-              click: () => triggerInteraction('pat', 'menu'),
-            },
-            {
-              label: '喂个橘子',
-              click: () => triggerInteraction('orange', 'menu'),
-            },
-            {
-              label: '泡个澡',
-              click: () => triggerInteraction('bath', 'menu'),
-            },
-            {
-              label: '随机表情动作',
-              click: () => triggerRandomEmote('menu'),
-            },
-            { type: 'separator' },
-            {
-              label: restMode ? '结束歇息' : '陪我歇会儿',
-              click: () => setRestMode(!restMode),
-            },
-            { type: 'separator' },
-            {
-              label: '自主行为',
-              type: 'checkbox',
-              checked: config.autonomousBehavior,
-              click: (item) => {
-                fileLog(`menu autonomousBehavior ${config.autonomousBehavior} -> ${item.checked}`);
-                setAutonomousBehavior(item.checked);
-              },
-            },
-            {
-              label: '偶尔冒泡',
-              type: 'checkbox',
-              checked: config.autonomousBubble,
-              click: (item) => {
-                fileLog(`menu autonomousBubble ${config.autonomousBubble} -> ${item.checked}`);
-                setAutonomousBubble(item.checked);
-              },
-            },
-          ],
-        }
-      : null;
-    const items = [
-      { label: `${skinLabel(config.skin)} · ${growInfo.label}`, enabled: false },
-    ];
-    // 常用操作直接放顶层，一次点击就生效；内置形象（小核 / 噜噜）的互动与自主开关收进一个子菜单，控制原生菜单总高度避免被屏幕裁切。
-    items.push(
-      {
-        label: `切换为「${skinLabel(nextSkin)}」`,
-        click: () => {
-          fileLog(`menu switch-skin ${config.skin} -> ${nextSkin}`);
-          setSkin(nextSkin);
-        },
-      },
-      {
-        label: '桌宠设置中心…',
-        click: () => {
-          fileLog('menu manage-skins settings-center');
-          openManagerWindow('settings');
-        },
-      },
-      {
-        label: '听歌陪伴周报…',
-        click: () => {
-          fileLog('menu open listening report');
-          openManagerWindow('listening');
-        },
-      },
-      buildPlaybackMenu(),
-      {
-        label: '歌词气泡',
-        type: 'checkbox',
-        checked: config.lyricBubble,
-        click: (item) => setLyricBubble(item.checked),
-      },
-      {
-        label: '歌词带气泡底色',
-        type: 'checkbox',
-        checked: config.lyricDisplay === 'bubble',
-        click: (item) => setLyricDisplay(item.checked ? 'bubble' : 'transparent'),
-      },
-      ...(config.skin === 'xiaohe'
-        ? [{
-            label: '小核 3D 形象',
-            type: 'checkbox',
-            checked: config.xiaohe3d,
-            click: (item) => {
-              fileLog(`menu xiaohe3d ${config.xiaohe3d} -> ${item.checked}`);
-              setXiaohe3d(item.checked);
-            },
-          }]
-        : config.skin === 'lulu'
-          ? [
-              {
-                label: '噜噜 3D 形象',
-                type: 'checkbox',
-                checked: config.lulu3d,
-                click: (item) => {
-                  fileLog(`menu lulu3d ${config.lulu3d} -> ${item.checked}`);
-                  setLulu3d(item.checked);
-                },
-              },
-              {
-                label: `噜噜换装（${outfitsLib.outfitLabel(config.luluOutfit)}）`,
-                submenu: [
-                  ...outfitsLib.OUTFITS.map((outfit) => ({
-                    label: outfit.label,
-                    type: 'checkbox',
-                    checked: config.luluOutfit === outfit.id,
-                    click: () => {
-                      fileLog(`menu luluOutfit ${config.luluOutfit} -> ${outfit.id}`);
-                      setLuluOutfit(outfit.id, { reason: 'menu' });
-                    },
-                  })),
-                  { type: 'separator' },
-                  {
-                    label: '自动轮换造型',
-                    type: 'checkbox',
-                    checked: config.luluAutoOutfit,
-                    click: (item) => {
-                      fileLog(`menu luluAutoOutfit ${config.luluAutoOutfit} -> ${item.checked}`);
-                      setLuluAutoOutfit(item.checked);
-                    },
-                  },
-                  {
-                    label: `自动轮换间隔（每 ${config.luluOutfitIntervalMin} 分钟）`,
-                    submenu: outfitsLib.AUTO_INTERVALS.map((minutes) => ({
-                      label: `每 ${minutes} 分钟`,
-                      type: 'radio',
-                      checked: config.luluOutfitIntervalMin === minutes,
-                      click: () => {
-                        fileLog(`menu luluOutfitIntervalMin ${config.luluOutfitIntervalMin} -> ${minutes}`);
-                        setLuluOutfitIntervalMin(minutes);
-                      },
-                    })),
-                  },
-                  { type: 'separator' },
-                  { label: weatherMenuLabel(), enabled: false },
-                  { label: '天气数据：Open-Meteo · 定位：ip.sb / BigDataCloud', enabled: false },
-                  {
-                    label: '天气联动换装',
-                    type: 'checkbox',
-                    checked: config.weatherLink,
-                    click: (item) => {
-                      fileLog(`menu weatherLink ${config.weatherLink} -> ${item.checked}`);
-                      setWeatherLink(item.checked);
-                    },
-                  },
-                  {
-                    label: '立即刷新定位与天气',
-                    click: () => {
-                      fileLog('menu weather refresh');
-                      refreshWeather('menu', { forceLocation: true }).catch((error) => {
-                        fileLog(`weather refresh rejected reason=menu error=${String((error && error.message) || error)}`);
-                      });
-                    },
-                  },
-                ],
-              },
-            ]
-          : []),
-      ...(interactionMenu ? [interactionMenu] : []),
-      {
-        label: `节拍律动（强度 ${config.beatIntensity}）`,
-        type: 'checkbox',
-        checked: config.beatReactive,
-        click: (item) => {
-          fileLog(`menu beatReactive ${config.beatReactive} -> ${item.checked}`);
-          setBeatReactive(item.checked);
-        },
-      },
-      {
-        label: '桌面散步',
-        type: 'checkbox',
-        checked: config.desktopRoam,
-        click: (item) => {
-          fileLog(`menu desktopRoam ${config.desktopRoam} -> ${item.checked}`);
-          setDesktopRoam(item.checked);
-        },
-      },
-      { type: 'separator' },
-      {
-        label: '鼠标穿透',
-        type: 'checkbox',
-        checked: config.locked,
-        click: (item) => setLocked(item.checked),
-      },
-      {
-        label: '窗口置顶',
-        type: 'checkbox',
-        checked: config.alwaysOnTop,
-        click: (item) => setAlwaysOnTop(item.checked),
-      },
-      {
-        label: `大小：${config.size}px → ${nextSize}px`,
-        click: () => {
-          fileLog(`menu cycle-size ${config.size} -> ${nextSize}`);
-          setSize(nextSize);
-        },
-      },
-      { type: 'separator' },
-      { label: '隐藏桌宠', click: () => setVisible(false) },
-      { type: 'separator' },
-      { label: `桌面宠物 v${MOD_VERSION}`, enabled: false },
-    );
+    const companionInfo = growthLib.companionSummary(growth, now);
+    const items = buildPetContextMenuTemplate({
+      config,
+      restMode,
+      companionInfo,
+      nextSize,
+      modVersion: MOD_VERSION,
+      skinLabel,
+      triggerInteraction,
+      triggerRandomEmote,
+      fileLog,
+      setRestMode,
+      openManagerWindow,
+      buildPlaybackMenu,
+      setLocked,
+      setAlwaysOnTop,
+      setSize,
+      resetPosition,
+      setVisible,
+    });
     const menu = Menu.buildFromTemplate(items);
     // 持有引用直到下一次打开，避免菜单对象在显示期间失去引用。
     activeMenu = menu;
@@ -3033,9 +2720,7 @@ module.exports = function activate(api) {
       roam: roamSnapshot(),
       rest: restMode,
       luluOutfitLabel: outfitsLib.outfitLabel(config.luluOutfit),
-      weather: buildWeatherState(now),
       skinLabel: skinLabel(config.skin),
-      growth: growthLib.growthSummary(growth, now),
       beat: config.beatReactive ? beatEngine.snapshot(now) : beatLib.emptySnapshot(),
     };
   }
@@ -3045,23 +2730,10 @@ module.exports = function activate(api) {
       case 'toggle-visible':
         setVisible(!config.visible);
         return commandResult(name);
-      case 'set-visible':
-        setVisible(arg);
-        return commandResult(name);
       case 'toggle-lock':
         setLocked(!config.locked);
         return commandResult(name);
-      case 'set-lock':
-        setLocked(arg);
-        return commandResult(name);
-      case 'toggle-top':
-        setAlwaysOnTop(!config.alwaysOnTop);
-        return commandResult(name);
-      case 'set-skin':
-        setSkin(arg);
-        return commandResult(name);
-      case 'next-skin':
-      case 'cycle-skin': {
+      case 'next-skin': {
         const next = nextSkinId(config.skin);
         setSkin(next);
         return commandResult(name);
@@ -3078,18 +2750,6 @@ module.exports = function activate(api) {
       case 'toggle-bubble':
         setLyricBubble(!config.lyricBubble);
         return commandResult(name);
-      case 'set-bubble':
-        setLyricBubble(arg);
-        return commandResult(name);
-      case 'set-lyric-font-size':
-        setLyricFontSize(arg);
-        return commandResult(name);
-      case 'set-lyric-display':
-        setLyricDisplay(arg);
-        return commandResult(name);
-      case 'set-lyric-color':
-        setLyricColor(arg);
-        return commandResult(name);
       case 'bubble-sync': {
         const payload = arg && typeof arg === 'object' ? arg : {};
         const kind = payload.kind === 'song' ? 'song' : 'lyric';
@@ -3102,96 +2762,33 @@ module.exports = function activate(api) {
         updateBubbleOverlay();
         return { ok: true };
       }
-      case 'toggle-lulu3d':
-        setLulu3d(!config.lulu3d);
-        return commandResult(name);
-      case 'set-lulu3d':
-        setLulu3d(arg);
-        return commandResult(name);
-      case 'toggle-xiaohe3d':
-        setXiaohe3d(!config.xiaohe3d);
-        return commandResult(name);
-      case 'set-xiaohe3d':
-        setXiaohe3d(arg);
-        return commandResult(name);
       case 'set-lulu-outfit': {
         const outfit = arg && typeof arg === 'object' ? arg.outfit || arg.id : arg;
         const reason = arg && typeof arg === 'object' && arg.reason ? String(arg.reason) : 'command';
         setLuluOutfit(outfit, { reason });
         return commandResult(name);
       }
-      case 'toggle-auto-outfit':
-        setLuluAutoOutfit(!config.luluAutoOutfit);
-        return commandResult(name);
-      case 'set-auto-outfit':
-        setLuluAutoOutfit(arg);
-        return commandResult(name);
-      case 'set-outfit-interval':
-        setLuluOutfitIntervalMin(arg);
-        return commandResult(name);
-      case 'set-weather-link':
-        setWeatherLink(arg);
-        return commandResult(name);
-      case 'toggle-weather-link':
-        setWeatherLink(!config.weatherLink);
-        return commandResult(name);
-      case 'refresh-weather':
-        refreshWeather('command', { forceLocation: true }).catch((error) => {
-          fileLog(`weather refresh rejected reason=command error=${String((error && error.message) || error)}`);
-        });
-        return commandResult(name);
       case 'toggle-autonomy':
         setAutonomousBehavior(!config.autonomousBehavior);
-        return commandResult(name);
-      case 'set-autonomy':
-        setAutonomousBehavior(arg);
         return commandResult(name);
       case 'toggle-autobubble':
         setAutonomousBubble(!config.autonomousBubble);
         return commandResult(name);
-      case 'set-autobubble':
-        setAutonomousBubble(arg);
-        return commandResult(name);
       case 'toggle-roam':
         setDesktopRoam(!config.desktopRoam);
-        return commandResult(name);
-      case 'set-roam':
-        setDesktopRoam(arg);
         return commandResult(name);
       case 'interact': {
         const kind = typeof arg === 'string' ? arg : arg && arg.kind;
         const interaction = triggerInteraction(String(kind || ''), 'command');
         return { ...commandResult(name), interaction };
       }
-      case 'set-size':
-        setSize(arg);
-        return commandResult(name);
-      case 'pet-click': {
-        const now = Date.now();
-        if (now - lastClickProgressAt >= 800) {
-          lastClickProgressAt = now;
-          if (recordGrowth('click', now)) broadcast(true);
-        }
-        return commandResult(name);
-      }
       case 'toggle-mood':
         setMoodLink(!config.moodLink);
-        return commandResult(name);
-      case 'set-mood':
-        setMoodLink(arg);
-        return commandResult(name);
-      case 'set-mood-intensity':
-        setMoodIntensity(arg);
         return commandResult(name);
       case 'playback-like':
         return { ...commandResult(name), ...dispatchPlaybackAction('like', 'command') };
       case 'toggle-beat':
         setBeatReactive(!config.beatReactive);
-        return commandResult(name);
-      case 'set-beat':
-        setBeatReactive(arg);
-        return commandResult(name);
-      case 'growth-summary':
         return commandResult(name);
       case 'reset-position':
         resetPosition();
@@ -3232,26 +2829,13 @@ module.exports = function activate(api) {
       case 'playback-shuffle':
         dispatchPlaybackAction('shuffle', 'command');
         return commandResult(name);
+      case 'playback-loop':
+        return { ...commandResult(name), ...dispatchPlaybackAction('loop-next', 'command') };
       case 'playback-action': {
         const action = typeof arg === 'string' ? arg : arg && arg.action;
         const result = dispatchPlaybackAction(action, 'command');
         return { ...commandResult(name), playback: result };
       }
-      case 'set-playback-controls':
-        setPlaybackControls(arg);
-        return commandResult(name);
-      case 'set-playback-controls-mode':
-        setPlaybackControlsMode(arg);
-        return commandResult(name);
-      case 'set-playback-controls-position':
-        setPlaybackControlsPosition(arg);
-        return commandResult(name);
-      case 'set-playback-controls-style':
-        setPlaybackControlsStyle(arg);
-        return commandResult(name);
-      case 'status':
-      case 'm0-status':
-        return { ok: true, state: buildState() };
       default:
         return { ok: false, error: `unknown command: ${name}` };
     }
@@ -3470,8 +3054,14 @@ module.exports = function activate(api) {
     const shouldShow = Boolean(bubbleOverlayState.visible && bubbleOverlayState.text && petReady);
 
     if (!shouldShow) {
+      const bubbleWasVisible = Boolean(bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible());
       stopBubbleOverlayBeatLoop();
-      if (bubbleWin.isVisible()) bubbleWin.hide();
+      try {
+        if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
+      } catch {
+        // 忽略隐藏失败
+      }
+      if (bubbleWasVisible) schedulePlaybackControlsUpdate();
       if (bubbleOverlayReady && bubbleOverlaySentKey !== 'hidden' && !bubbleWin.webContents.isDestroyed()) {
         bubbleOverlaySentKey = 'hidden';
         bubbleWin.webContents.send('desktop-pet:lyric-overlay', {
@@ -3489,16 +3079,20 @@ module.exports = function activate(api) {
 
     const bounds = { x: layout.x, y: layout.y, width: layout.width, height: layout.height };
     const current = bubbleWin.getBounds();
-    if (
+    const boundsChanged =
       force ||
       current.x !== bounds.x ||
       current.y !== bounds.y ||
       current.width !== bounds.width ||
-      current.height !== bounds.height
-    ) {
-      bubbleWin.setBounds(bounds);
-    }
+      current.height !== bounds.height;
+    if (boundsChanged) bubbleWin.setBounds(bounds);
+    const wasVisible = bubbleWin.isVisible();
+    const visibilityChanged = bubbleOverlayReady && !wasVisible;
     if (bubbleOverlayReady && !bubbleWin.isVisible()) bubbleWin.showInactive();
+    // 歌词显示、隐藏、换边或改尺寸后，迷你播放器按最新联合区域重新居中。
+    if (visibilityChanged || (boundsChanged && bubbleWin.isVisible())) {
+      schedulePlaybackControlsUpdate();
+    }
     if (bubbleOverlayReady && !bubbleWin.webContents.isDestroyed()) {
       const payload = {
         visible: true,
@@ -3583,6 +3177,7 @@ module.exports = function activate(api) {
       bubbleOverlayReady = false;
       bubbleOverlaySentKey = '';
       clearAuxWindowReload('bubble');
+      schedulePlaybackControlsUpdate();
     });
     bubbleWin.webContents.on('did-finish-load', () => {
       if (disposed || !bubbleWin || bubbleWin.isDestroyed()) return;
@@ -3600,6 +3195,7 @@ module.exports = function activate(api) {
       } catch {
         // 忽略隐藏失败
       }
+      schedulePlaybackControlsUpdate();
       fileLog(`lyric overlay render-process-gone ${JSON.stringify(details)}`);
       // 先隐藏避免空白浮窗残留；重载完成后 did-finish-load 会按当前歌词/歌名恢复显示。
       scheduleAuxWindowReload('bubble', () => bubbleWin, details);
@@ -3725,6 +3321,7 @@ module.exports = function activate(api) {
       fileLog('pet page did-finish-load');
       // 页面重载后上一次拖动会话已不存在，清理主进程残留状态，避免阻挡自动散步。
       dragState = null;
+      resetPetPlaybackCoverDedupe();
       broadcast(true);
     });
 
@@ -3751,10 +3348,7 @@ module.exports = function activate(api) {
   const onIpcCommand = (event, name, arg) => {
     if (!isPetSender(event)) return;
     try {
-      const result = handleCommand(String(name || ''), arg);
-      if (name === 'm0-status') {
-        event.sender.send('desktop-pet:state', result.state);
-      }
+      handleCommand(String(name || ''), arg);
     } catch (error) {
       api.log.warn('桌宠页面命令失败', name, error);
       fileLog(`ipc command failed ${name} ${String((error && error.message) || error)}`);
@@ -3766,6 +3360,11 @@ module.exports = function activate(api) {
     return buildState();
   };
 
+  const onIpcGetCover = (event) => {
+    if (!isPetSender(event)) throw new Error('desktop-pet: forbidden sender');
+    return buildPetCoverPayload(lastKnownSnapshot || readSnapshot());
+  };
+
   const onIpcGetSkinAssets = (event, skinId) => {
     if (!isPetSender(event)) throw new Error('desktop-pet: forbidden sender');
     return resolvePetSkinAssets(String(skinId || ''));
@@ -3773,6 +3372,7 @@ module.exports = function activate(api) {
 
   ipcMain.on('desktop-pet:command', onIpcCommand);
   ipcMain.handle('desktop-pet:get-state', onIpcGetState);
+  ipcMain.handle('desktop-pet:get-cover', onIpcGetCover);
   ipcMain.handle('desktop-pet:get-skin-assets', onIpcGetSkinAssets);
 
   // ---------- 悬浮播放控制条 IPC（只接受控制条页发来的消息） ----------
@@ -3798,6 +3398,18 @@ module.exports = function activate(api) {
     }
     if (act === 'focus') {
       focusMainWindow();
+      return;
+    }
+    if (act === 'open-listening') {
+      openManagerWindow('listening');
+      return;
+    }
+    if (act === 'pet-react') {
+      triggerPetReaction(String(payload.kind || ''));
+      return;
+    }
+    if (act === 'always-visible') {
+      setPlaybackControlsMode(playbackControlsLib.modeForAlwaysVisible(payload.enabled === true));
       return;
     }
     if (act === 'playlist') {
@@ -3836,6 +3448,28 @@ module.exports = function activate(api) {
   };
   ipcMain.on('desktop-controls:command', onPlaybackControlsCommand);
   ipcMain.on('desktop-controls:interaction', onPlaybackControlsInteraction);
+  ipcMain.on('desktop-controls:resize', onPlaybackControlsResize);
+
+  const onPlaybackControlsContextMenu = (event) => {
+    if (!isPlaybackControlsSender(event)) return;
+    if (!playbackControlsWin || playbackControlsWin.isDestroyed()) return;
+    const menu = Menu.buildFromTemplate([
+      {
+        label: '恢复默认尺寸',
+        click: () => {
+          fileLog('controls context reset-size');
+          resetPlaybackControlsSize();
+        },
+      },
+      { type: 'separator' },
+      {
+        label: '桌宠设置中心…',
+        click: () => openManagerWindow('settings'),
+      },
+    ]);
+    menu.popup({ window: playbackControlsWin });
+  };
+  ipcMain.on('desktop-controls:context-menu', onPlaybackControlsContextMenu);
 
   // ---------- 桌宠设置中心 IPC（只接受设置中心页发来的消息） ----------
 
@@ -3879,21 +3513,6 @@ module.exports = function activate(api) {
     fileLog(`rpc ping ${JSON.stringify(info || null)}`);
     broadcast(true);
     return { ok: true, version: MOD_VERSION, state: buildState() };
-  });
-
-  api.rpc.handle('get-config', () => {
-    rpcReady = true;
-    broadcast(true);
-    return { ok: true, config: { ...config }, state: buildState() };
-  });
-
-  api.rpc.handle('apply-settings', (patch) => {
-    rpcReady = true;
-    if (!patch || typeof patch !== 'object') return { ok: false, config: { ...config } };
-    const safePatch = buildSettingsPatch(patch);
-    applyPatch(safePatch);
-    fileLog(`apply-settings ${JSON.stringify(safePatch)}`);
-    return { ok: true, config: { ...config } };
   });
 
   api.rpc.handle('pet-command', (command, arg) => {
@@ -3963,8 +3582,23 @@ module.exports = function activate(api) {
       playbackDetails.likeReady = likeReady;
       playbackDetails.liked = info.liked === true;
       playbackDetails.canLike = likeReady && info.canLike !== false;
+      if (LOOP_MODES.includes(info.loopMode)) playbackDetails.loopMode = info.loopMode;
       playbackDetails.updatedAt = Date.now();
       updatePlaybackControlsUI(lastKnownSnapshot, true);
+      return { ok: true };
+    }
+    if (action === 'loop-next') {
+      if (!LOOP_MODES.includes(info.loopMode)) return { ok: true };
+      playbackDetails.loopMode = info.loopMode;
+      playbackDetails.updatedAt = Date.now();
+      sendToPlaybackControls('desktop-controls:feedback', {
+        action,
+        ok: true,
+        loopMode: info.loopMode,
+        message: `播放模式：${playbackLoopLabel(info.loopMode)}`,
+      });
+      updatePlaybackControlsUI(lastKnownSnapshot, true);
+      fileLog(`playback action result action=loop-next loopMode=${info.loopMode}`);
       return { ok: true };
     }
     if (action === 'like') {
@@ -4005,11 +3639,6 @@ module.exports = function activate(api) {
     return { ok: true };
   });
 
-  api.rpc.handle('status', () => {
-    rpcReady = true;
-    return { ok: true, ...buildState() };
-  });
-
   // Folia 宿主（或用户点 Folia 自带收藏按钮）改变收藏状态时，同步到悬浮迷你播放器。
   api.rpc.handle('playback-like-sync', (payload) => {
     rpcReady = true;
@@ -4032,6 +3661,21 @@ module.exports = function activate(api) {
     return { ok: true };
   });
 
+  // Folia 宿主自身切换播放模式（含自带按钮）时，同步到悬浮迷你播放器。
+  api.rpc.handle('playback-loop-sync', (payload) => {
+    rpcReady = true;
+    const info = payload && typeof payload === 'object' ? payload : {};
+    if (!LOOP_MODES.includes(info.loopMode)) return { ok: true, ignored: true };
+    const changed = playbackDetails.loopMode !== info.loopMode;
+    playbackDetails.loopMode = info.loopMode;
+    playbackDetails.updatedAt = Date.now();
+    if (changed) {
+      updatePlaybackControlsUI(lastKnownSnapshot, true);
+      fileLog(`playback loop mode synced mode=${info.loopMode}`);
+    }
+    return { ok: true };
+  });
+
   // 0.9.7：client.mjs 探测 platform.raw 能力并回传；歌单读取 / 加入歌单结果也由此通道返回。
   api.rpc.handle('playlist-capability', (payload) => {
     rpcReady = true;
@@ -4043,26 +3687,10 @@ module.exports = function activate(api) {
     return handlePlaylistActionResult(payload);
   });
 
-  // 兼容 M0 调试脚本
-  api.rpc.handle('m0-status', () => {
-    rpcReady = true;
-    return { ok: true, ...buildState() };
-  });
-
-  // 配置变化时同步推给 client.mjs 的设置页
-  function pushConfigToClient() {
-    if (!win || win.isDestroyed()) return;
-    try {
-      api.rpc.send('pet-config', { config: { ...config }, bounds: win.getBounds() });
-    } catch {
-      // 设置页尚未激活时发送可能失败，忽略并等待下一次 ping/get-config
-    }
-  }
-
   function broadcast(force = false) {
     broadcastState(force);
+    syncAuxTimers();
     if (force) {
-      pushConfigToClient();
       if (managerWin && !managerWin.isDestroyed() && !managerWin.webContents.isLoading()) {
         try {
           managerWin.webContents.send('manager:payload', managerPayload());
@@ -4082,17 +3710,86 @@ module.exports = function activate(api) {
     } else {
       broadcast(false);
     }
+    const now = Date.now();
     try {
-      observeListening(Date.now());
+      observeListening(now);
     } catch (error) {
       api.log.warn('记录听歌统计失败', error);
     }
   }, POLL_MS);
 
-  playbackControlsPollTimer = setInterval(() => {
-    if (disposed) return;
-    updatePlaybackControlsVisibility(false);
-  }, PLAYBACK_CONTROLS_POLL_MS);
+  playbackControlsPollTimer = null;
+  // 视线跟随、散步检查与播放控制条轮询改为按需启停：仅在对应功能可见 / 可用时运行，避免空转。
+  function stopGazeTimer() {
+    if (gazeTimer) clearInterval(gazeTimer);
+    gazeTimer = null;
+  }
+
+  function stopRoamCheckTimer() {
+    if (roamCheckTimer) clearInterval(roamCheckTimer);
+    roamCheckTimer = null;
+  }
+
+  function stopPlaybackControlsPollTimer() {
+    if (playbackControlsPollTimer) clearInterval(playbackControlsPollTimer);
+    playbackControlsPollTimer = null;
+  }
+
+  function syncAuxTimers() {
+    if (disposed) {
+      stopGazeTimer();
+      stopRoamCheckTimer();
+      stopPlaybackControlsPollTimer();
+      return;
+    }
+    // 内置形象 3D 视线跟随：只在当前形象启用 3D 且窗口可见时轮询鼠标位置。
+    if (shouldTrackGaze()) {
+      if (!gazeTimer) {
+        gazeTimer = setInterval(trackGaze, GAZE_MS);
+        trackGaze();
+      }
+    } else {
+      stopGazeTimer();
+      lastGazeKey = '';
+    }
+
+    const winUsable = Boolean(win && !win.isDestroyed() && win.isVisible() && config.visible);
+    // 桌面散步：关闭散步、隐藏、鼠标穿透或歇息时停止 250ms 检查。
+    const roamNeeded = Boolean(
+      winUsable &&
+        config.desktopRoam &&
+        !config.locked &&
+        !restMode &&
+        !(managerWin && !managerWin.isDestroyed()),
+    );
+    if (roamNeeded) {
+      if (!roamCheckTimer) roamCheckTimer = setInterval(maybeAutoRoam, 250);
+    } else {
+      stopRoamCheckTimer();
+    }
+
+    // 播放控制条：始终显示模式不需要 80ms 轮询；关闭 / 隐藏 / 穿透 / 面板未就绪时停表。
+    const controlsMode = normalizePlaybackControlsMode(config.playbackControlsMode);
+    const controlsNeeded = Boolean(
+      winUsable &&
+        config.playbackControls &&
+        !config.locked &&
+        playbackControlsReady &&
+        playbackControlsWin &&
+        !playbackControlsWin.isDestroyed() &&
+        controlsMode !== 'always',
+    );
+    if (controlsNeeded) {
+      if (!playbackControlsPollTimer) {
+        playbackControlsPollTimer = setInterval(() => {
+          if (disposed) return;
+          updatePlaybackControlsVisibility(false);
+        }, PLAYBACK_CONTROLS_POLL_MS);
+      }
+    } else {
+      stopPlaybackControlsPollTimer();
+    }
+  }
 
   // ---------- 成长陪伴天数跨日滚动（每 60 秒检查一次） ----------
 
@@ -4109,10 +3806,6 @@ module.exports = function activate(api) {
 
   growthTimer = setInterval(runGrowthTick, GROWTH_ROLLOVER_MS);
 
-  // ---------- M6：桌面定节拍散步检查（初始 8 秒；动 2 秒 → 停 20 秒；播放 / 暂停 / 未播放均触发） ----------
-
-  roamCheckTimer = setInterval(maybeAutoRoam, 250);
-
   // ---------- 内置形象 3D 视线跟随：读取桌面鼠标相对桌宠窗口的方向 ----------
 
   function shouldTrackGaze() {
@@ -4125,8 +3818,7 @@ module.exports = function activate(api) {
     ) {
       return false;
     }
-    if (config.skin === 'lulu') return config.lulu3d !== false;
-    if (config.skin === 'xiaohe') return config.xiaohe3d !== false;
+    if (config.skin === 'lulu') return true;
     return false;
   }
 
@@ -4159,7 +3851,8 @@ module.exports = function activate(api) {
     }
   }
 
-  gazeTimer = setInterval(trackGaze, GAZE_MS);
+  // 按需启动视线跟随、散步检查与播放控制条轮询；后续由 broadcast / 生命周期事件重新同步。
+  syncAuxTimers();
 
   // ---------- 生命周期清理 ----------
 
@@ -4170,6 +3863,7 @@ module.exports = function activate(api) {
     } catch {
       // 忽略
     }
+    disposeFullscreenWatch();
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = null;
     flushListening();
@@ -4186,8 +3880,6 @@ module.exports = function activate(api) {
     if (restMoveTimer) clearInterval(restMoveTimer);
     restMoveTimer = null;
     restMode = false;
-    if (weatherTimer) clearInterval(weatherTimer);
-    weatherTimer = null;
     if (petReloadTimer) clearTimeout(petReloadTimer);
     petReloadTimer = null;
     petCrashReloadTimes = [];
@@ -4196,6 +3888,7 @@ module.exports = function activate(api) {
     bubbleOverlayTimer = null;
     if (playbackControlsPollTimer) clearInterval(playbackControlsPollTimer);
     playbackControlsPollTimer = null;
+    stopPlaybackControlsBeatLoop();
     if (playbackControlsLayoutTimer) clearTimeout(playbackControlsLayoutTimer);
     playbackControlsLayoutTimer = null;
     if (playbackControlsHideTimer) clearTimeout(playbackControlsHideTimer);
@@ -4261,6 +3954,16 @@ module.exports = function activate(api) {
     } catch {
       // 忽略
     }
+    try {
+      ipcMain.removeListener('desktop-controls:resize', onPlaybackControlsResize);
+    } catch {
+      // 忽略
+    }
+    try {
+      ipcMain.removeListener('desktop-controls:context-menu', onPlaybackControlsContextMenu);
+    } catch {
+      // 忽略
+    }
     for (const channel of Object.keys(managerListeners)) {
       try {
         ipcMain.removeHandler(channel);
@@ -4303,6 +4006,7 @@ module.exports = function activate(api) {
       }
     }
     playbackControlsWin = null;
+    playbackControlsResize = null;
     playbackControlsLastUiKey = '';
     playbackControlsLastLayoutKey = '';
     if (win && !win.isDestroyed()) {
@@ -4317,8 +4021,8 @@ module.exports = function activate(api) {
     fileLog('disposed');
   });
 
-  // 启动天气联动：先用本地缓存，过期或首次启动时后台刷新，不阻塞窗口创建
-  initWeather();
+  // 监听 Folia 主窗口全屏：进入全屏时自动隐藏迷你播放器，退出后恢复
+  initFullscreenWatch();
 
   // 启动窗口
   createWindow().catch((error) => {

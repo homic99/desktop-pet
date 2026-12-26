@@ -13,28 +13,19 @@ const stripComments = (text) =>
   text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
 const compact = (text) => stripComments(text).replace(/\s+/g, ' ');
 
-test('第一批：设置页对桌面散步与联网范围的说明与实际行为一致', () => {
-  const client = read('client.mjs');
+test('设置中心对桌面散步与联网范围的说明与实际行为一致', () => {
   const manager = read('manager.html');
-
-  assert.ok(!client.includes('关闭后不再自动联网'), 'client.mjs 不应再声称关闭天气联动后完全不联网');
-  assert.ok(!manager.includes('关闭后不再自动联网'), 'manager.html 不应再声称关闭天气联动后完全不联网');
-  assert.ok(!client.includes('空闲时在桌面水平短距离挪动'), 'client.mjs 不应再使用旧的散步文案');
-  assert.ok(!manager.includes('空闲时在桌面水平短距离挪动'), 'manager.html 不应再使用旧的散步文案');
-  assert.ok(!client.includes('Take short horizontal strolls'), '英文散步说明也应同步更新');
-
-  for (const [name, text] of [
-    ['client.mjs', client],
-    ['manager.html', manager],
-  ]) {
-    assert.ok(text.includes('停止天气定位与天气请求'), `${name} 应说明关闭天气联动只停止定位与天气请求`);
-    assert.ok(text.includes('歌曲封面和歌单仍会按需联网'), `${name} 应如实说明封面与歌单仍会联网`);
-    assert.ok(text.includes('按固定节拍循环'), `${name} 应说明桌面散步采用固定节拍`);
-    assert.ok(text.includes('每 4 次移动中有 1 次'), `${name} 应说明小跑节奏`);
-    assert.ok(text.includes('听歌、暂停与未播放时都会触发'), `${name} 应说明散步不再只在空闲时触发`);
+  const client = read('client.mjs');
+  for (const removed of ['关闭后不再自动联网', '空闲时在桌面水平短距离挪动', 'Take short horizontal strolls', 'weatherLink', '天气联动换装', 'listeningMilestones', '听歌里程碑']) {
+    assert.ok(!manager.includes(removed), `manager.html 不应再包含已移除功能或旧文案：${removed}`);
   }
+  assert.ok(!client.includes('settingsSections.register'), 'client.mjs 不再重复注册 Folia 设置页');
+  for (const token of ['按固定节拍循环', '每 4 次移动中有 1 次', '听歌、暂停与未播放时都会触发']) {
+    assert.ok(manager.includes(token), `manager.html 应说明桌面散步节奏：${token}`);
+  }
+  assert.ok(manager.includes('歌曲封面会自动联网获取'), '设置中心应如实说明封面仍会按需联网');
+  assert.ok(manager.includes('覆盖到本机') || manager.includes('封面与歌单按需联网') || manager.includes('自动联网获取'), '设置中心应说明联网仅在封面/歌单等按需场景发生');
 });
-
 test('第一批：歌单收藏所有失败路径都会点击错误提示（error toast）', () => {
   const main = compact(read('main.cjs'));
 
@@ -136,7 +127,7 @@ test('第一批：dispose 移除播放控制条交互监听并落盘尚未写入
   assert.ok(disposeBody.includes("ipcMain.removeListener('desktop-controls:command', onPlaybackControlsCommand);"));
 });
 
-test('第一批：切换可 3D 的内置形象时复位旧模型的失败标记', () => {
+test('第一批：自定义 2D 与内置 3D 噜噜互切时复位旧模型的失败标记', () => {
   const pet = compact(read('pet.js'));
   const start = pet.indexOf('const previousSkin = normalizeSkin(state.lastSkin);');
   const end = pet.indexOf('state.lastSkin = nextSkin;', start);
@@ -144,8 +135,8 @@ test('第一批：切换可 3D 的内置形象时复位旧模型的失败标记'
   const block = pet.slice(start, end);
   assert.ok(block.includes('state.pet3dInitFailed && nextSkin !== previousSkin'), '切换形象且旧模型失败时应进入复位分支');
   assert.ok(
-    block.includes("previousSkin === 'xiaohe' || previousSkin === 'lulu' || nextSkin === 'xiaohe' || nextSkin === 'lulu'"),
-    '只有涉及内置 3D 形象（小核 / 噜噜）切换时才复位',
+    block.includes("previousSkin === 'lulu' || nextSkin === 'lulu'"),
+    '只有涉及内置 3D 噜噜的切换时才复位',
   );
   assert.ok(block.includes('resetPet3DRecovery();'), '切换内置 3D 形象时应允许新模型重新尝试 3D');
 });
@@ -199,11 +190,10 @@ test('第一批：歌单面板打开期间不因光标移出而自动隐藏控�
   assert.ok(main.includes('if (playlistPanel.open) closePlaylistPanel(\'controls-hidden\');'), '真正隐藏控制条时仍应关闭歌单面板');
 });
 
-test('第一批：天气请求 UA 与当前模组版本一致', () => {
-  const manifest = JSON.parse(read('mod.json'));
-  const weather = read('lib/weather.cjs');
-  assert.ok(weather.includes(`const USER_AGENT = 'desktop-pet/${manifest.version}';`), '天气 UA 应使用当前模组版本');
-  assert.ok(!weather.includes('desktop-pet/0.7.0'), '天气 UA 不应停留在旧版本号');
-  const uaUses = [...weather.matchAll(/'user-agent': USER_AGENT,/g)];
-  assert.equal(uaUses.length, 2, '定位与天气请求都应使用统一的 USER_AGENT 常量');
+test('天气联动模块与设置已彻底移除，主进程不再残留参考实现', () => {
+  assert.equal(fs.existsSync(path.join(root, 'lib/weather.cjs')), false);
+  const main = compact(read('main.cjs'));
+  for (const token of ['weatherLib', 'weatherSnapshotFresh', 'applyWeatherOutfit', 'initWeather', 'weatherLink']) {
+    assert.ok(!main.includes(token), `main.cjs 仍残留天气联动实现 ${token}`);
+  }
 });

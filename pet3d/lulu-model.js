@@ -5,6 +5,10 @@
 (function attachLuluModel(root) {
   'use strict';
 
+  const MODEL_COMMON =
+    root.Pet3DModelCommon ||
+    (typeof require === 'function' ? require('./model-common.js') : null);
+
   // 颜色取自官方/授权 3D 渲染图采样（屏幕目标色），M6 按官方正面图微调得更暖、更接近软胶玩偶。
   const PALETTE = Object.freeze({
     body: 0xf8d357,
@@ -31,6 +35,44 @@
     tongue: 0xe36b62,
   });
 
+  const VINYL_REV_SECONDS = 18;
+  const VINYL_HOLD_RX = -1.25;
+  const VINYL_HOLD_RZ = 0.46;
+
+  // 黑胶旋转状态：与迷你播放器一致 18 秒/圈、顺时针；暂停时减速到 0 并保留角度，继续播放不重置。
+  function createVinylSpin(options = {}) {
+    const period = Math.max(6, Number(options.periodSeconds) || VINYL_REV_SECONDS);
+    const direction = options.direction === 'ccw' ? 1 : -1;
+    let angle = 0;
+    let velocity = 0;
+    return {
+      step(dt, playWeight = 0) {
+        const safeDt = Math.min(0.12, Math.max(0, Number(dt) || 0));
+        const target = Number(playWeight) > 0.35 ? 1 : 0;
+        const rate = target > velocity ? 12 : 16;
+        velocity += (target - velocity) * (1 - Math.exp(-safeDt * rate));
+        if (velocity < 0.001) velocity = 0;
+        else if (velocity > 0.999) velocity = 1;
+        angle += direction * ((Math.PI * 2) / period) * velocity * safeDt;
+        return angle;
+      },
+      reset() {
+        angle = 0;
+        velocity = 0;
+      },
+      getAngle() {
+        return angle;
+      },
+      getVelocity() {
+        return velocity;
+      },
+      getDegreesPerSecond() {
+        return (360 / period) * velocity * direction;
+      },
+      periodSeconds: period,
+    };
+  }
+
   function createModel(THREE) {
     if (!THREE) throw new Error('Three.js 未加载');
 
@@ -38,8 +80,9 @@
     const parts = {};
     const PAL = {};
     for (const key of Object.keys(PALETTE)) PAL[key] = new THREE.Color(PALETTE[key]);
-    const TMP_A = new THREE.Color();
-    const TMP_B = new THREE.Color();
+    if (!MODEL_COMMON) throw new Error('3D 模型公共模块未加载');
+    const { clamp01, smoothstep, springStep, standard, paintGeometry, paintSolid, addMesh } =
+      MODEL_COMMON.createModelKit(THREE, PAL, { roughness: 0.62 });
 
     // ---------- 换装：9 套日常造型 + 1 套听歌专属卡拉OK，统一淡入淡出登记 ----------
     const OUTFIT_API = root && root.LuluOutfits ? root.LuluOutfits : null;
@@ -87,32 +130,7 @@
       return addMesh(parent, geometry, material, options);
     }
 
-    function clamp01(value) {
-      return Math.min(1, Math.max(0, value));
-    }
-
-    function smoothstep(edge0, edge1, value) {
-      const span = edge1 - edge0 || 1;
-      const t = clamp01((value - edge0) / span);
-      return t * t * (3 - 2 * t);
-    }
-
     // ---------- 材质 ----------
-    function standard(options = {}) {
-      return new THREE.MeshStandardMaterial({
-        color: options.color ?? 0xffffff,
-        vertexColors: options.vertexColors === true,
-        roughness: options.roughness ?? 0.62,
-        metalness: 0,
-        transparent: options.transparent === true,
-        opacity: options.opacity ?? 1,
-        depthWrite: options.depthWrite !== false,
-        emissive: options.emissive ?? 0x000000,
-        emissiveIntensity: options.emissiveIntensity ?? 0,
-        toneMapped: options.toneMapped !== false,
-      });
-    }
-
     const clayBase = {
       color: 0xffffff,
       vertexColors: true,
@@ -137,45 +155,8 @@
       tongue: standard({ color: PALETTE.tongue, roughness: 0.6 }),
     };
 
-    // ---------- 通用工具 ----------
-    function paintGeometry(geometry, colorFn) {
-      const pos = geometry.attributes.position;
-      const colors = new Float32Array(pos.count * 3);
-      const out = new THREE.Color();
-      for (let i = 0; i < pos.count; i += 1) {
-        colorFn(pos.getX(i), pos.getY(i), pos.getZ(i), out, i);
-        colors[i * 3] = out.r;
-        colors[i * 3 + 1] = out.g;
-        colors[i * 3 + 2] = out.b;
-      }
-      geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-      return geometry;
-    }
-
-    function paintSolid(geometry, colorKey) {
-      return paintGeometry(geometry, (x, y, z, out) => out.copy(PAL[colorKey]));
-    }
-
-    function addMesh(parent, geometry, material, options = {}) {
-      const mesh = new THREE.Mesh(geometry, material);
-      const { position = [0, 0, 0], rotation = [0, 0, 0], scale = [1, 1, 1], name = '' } = options;
-      mesh.position.set(position[0], position[1], position[2]);
-      mesh.rotation.set(rotation[0], rotation[1], rotation[2]);
-      mesh.scale.set(scale[0], scale[1], scale[2]);
-      mesh.name = name;
-      parent.add(mesh);
-      return mesh;
-    }
-
     const unitSphere = new THREE.SphereGeometry(1, 32, 24);
     const smallSphere = new THREE.SphereGeometry(1, 20, 16);
-
-    function makeColoredSphereGeometry(colorKey, segments = 32) {
-      const geo = segments >= 32
-        ? new THREE.SphereGeometry(1, segments, Math.round(segments * 0.75))
-        : new THREE.SphereGeometry(1, segments, Math.round(segments * 0.75));
-      return paintSolid(geo, colorKey);
-    }
 
     // ---------- 头部：头 + 大口鼻一体，顶点色做橙黄软渐变 ----------
     const HEAD_CY = 1.405;
@@ -836,6 +817,240 @@
       rotation: [0, 0, -0.2],
       name: 'treat-orange-stem',
     });
+
+    // ---------- 固定手持圆形封面盘（整圆铺满当前歌曲封面，无黑边、无黑胶纹路） ----------
+    function makeCanvasTexture(size, draw) {
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      draw(ctx, size);
+      const texture = new THREE.CanvasTexture(canvas);
+      if (THREE.SRGBColorSpace) texture.colorSpace = THREE.SRGBColorSpace;
+      return texture;
+    }
+
+    // 无封面 / 加载失败时的整圆占位：与迷你播放器封面占位同风格（亮色渐变 + 深色双八分音符），不加任何外圈描边。
+    function drawVinylPlaceholderLabel(ctx, size) {
+      const fill = ctx.createLinearGradient(0, 0, size, size);
+      fill.addColorStop(0, '#9db6ff');
+      fill.addColorStop(0.55, '#c9b8f2');
+      fill.addColorStop(1, '#fde68a');
+      ctx.fillStyle = fill;
+      ctx.fillRect(0, 0, size, size);
+      const glow = ctx.createRadialGradient(size * 0.32, size * 0.28, size * 0.02, size * 0.32, size * 0.28, size * 0.5);
+      glow.addColorStop(0, 'rgba(255,255,255,0.76)');
+      glow.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, size, size);
+      // 简洁双八分音符：不依赖系统字体，离线稳定显示。
+      ctx.strokeStyle = 'rgba(18,24,38,0.82)';
+      ctx.fillStyle = 'rgba(18,24,38,0.82)';
+      ctx.lineWidth = size * 0.04;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(size * 0.41, size * 0.35);
+      ctx.lineTo(size * 0.41, size * 0.63);
+      ctx.moveTo(size * 0.63, size * 0.3);
+      ctx.lineTo(size * 0.63, size * 0.58);
+      ctx.moveTo(size * 0.41, size * 0.35);
+      ctx.lineTo(size * 0.63, size * 0.3);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(size * 0.34, size * 0.65, size * 0.082, size * 0.062, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(size * 0.56, size * 0.6, size * 0.082, size * 0.062, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const vinylFallbackTexture = makeCanvasTexture(256, drawVinylPlaceholderLabel);
+    const vinylCoverMaterial = new THREE.MeshBasicMaterial({
+      map: vinylFallbackTexture,
+      toneMapped: false,
+    });
+    const vinylShadowMaterial = new THREE.MeshBasicMaterial({
+      color: 0x160d05,
+      transparent: true,
+      opacity: 0.2,
+      depthWrite: false,
+      toneMapped: false,
+    });
+
+    const VINYL_RADIUS = 0.4;
+    const VINYL_BASE_POS = [0.71, 0.95, 0.72];
+    const VINYL_BASE_ROT = [-0.04, -0.14, 0.06];
+
+    const vinylHolder = new THREE.Group();
+    vinylHolder.name = 'lulu-vinyl-holder';
+    vinylHolder.position.set(VINYL_BASE_POS[0], VINYL_BASE_POS[1], VINYL_BASE_POS[2]);
+    vinylHolder.rotation.set(VINYL_BASE_ROT[0], VINYL_BASE_ROT[1], VINYL_BASE_ROT[2]);
+    modelRoot.add(vinylHolder);
+    parts.vinylHolder = vinylHolder;
+
+    // 身体一侧的淡投影（位于盘面后方，不是盘缘黑边），避免圆盘贴在透明桌面上时边缘发虚。
+    const vinylShadow = new THREE.Mesh(new THREE.CircleGeometry(VINYL_RADIUS * 1.03, 48), vinylShadowMaterial);
+    vinylShadow.name = 'vinyl-shadow';
+    vinylShadow.position.set(0.035, -0.045, -0.032);
+    vinylHolder.add(vinylShadow);
+
+    const vinylPivot = new THREE.Group();
+    vinylPivot.name = 'vinyl-pivot';
+    vinylHolder.add(vinylPivot);
+    parts.vinylPivot = vinylPivot;
+
+    // 整张圆形封面盘：只有一个铺满半径的圆面，没有黑胶外圈、中心贴纸、金环、轴孔或固定反光。
+    const vinylCover = addMesh(vinylPivot, new THREE.CircleGeometry(VINYL_RADIUS, 96), vinylCoverMaterial, {
+      position: [0, 0, 0.022],
+      name: 'vinyl-cover',
+    });
+    parts.vinylCover = vinylCover;
+
+    // 搭在封面盘左下方的圆润小爪，贴在盘面前方：盘面在爪后旋转，明确“拿在手里”而不是悬浮贴纸。
+    const fingerGeos = [
+      paintSolid(new THREE.CapsuleGeometry(0.034, 0.085, 10, 18), 'body'),
+      paintSolid(new THREE.CapsuleGeometry(0.034, 0.08, 10, 18), 'body'),
+      paintSolid(new THREE.CapsuleGeometry(0.03, 0.06, 10, 16), 'body'),
+    ];
+    addMesh(vinylHolder, fingerGeos[0], mats.clay, {
+      position: [-0.305, -0.225, 0.046],
+      rotation: [0.05, 0.08, -0.68],
+      name: 'vinyl-grip-finger-1',
+    });
+    addMesh(vinylHolder, fingerGeos[1], mats.clay, {
+      position: [-0.255, -0.3, 0.046],
+      rotation: [0.05, 0.08, -0.58],
+      name: 'vinyl-grip-finger-2',
+    });
+    addMesh(vinylHolder, fingerGeos[2], mats.clay, {
+      position: [-0.175, -0.35, 0.045],
+      rotation: [0.05, 0.08, -0.22],
+      name: 'vinyl-grip-finger-3',
+    });
+
+    const vinylSpin = createVinylSpin({ periodSeconds: VINYL_REV_SECONDS });
+    let vinylDisposed = false;
+    let vinylReducedMotion = false;
+    const vinylCoverState = {
+      seq: 0,
+      rev: -1,
+      songKey: '',
+      requestedDataUrl: '',
+      failedDataUrl: '',
+      status: 'placeholder',
+      coverTexture: null,
+    };
+
+    function disposeTexture(texture) {
+      if (!texture) return;
+      try {
+        texture.dispose();
+      } catch {
+        // 忽略贴图释放异常
+      }
+    }
+
+    function applyVinylFallback() {
+      vinylCoverMaterial.map = vinylFallbackTexture;
+      vinylCoverMaterial.needsUpdate = true;
+    }
+
+    function setCover(input) {
+      const payload = input && typeof input === 'object' ? input : {};
+      const rawRev = Number(payload.rev);
+      const rev = Number.isFinite(rawRev) ? Math.max(0, Math.round(rawRev)) : vinylCoverState.rev + 1;
+      const songKey = String(payload.songKey || '');
+      const dataUrl = typeof payload.cover === 'string'
+        ? payload.cover
+        : (typeof payload.dataUrl === 'string' ? payload.dataUrl : '');
+      if (
+        rev === vinylCoverState.rev &&
+        songKey === vinylCoverState.songKey &&
+        dataUrl === vinylCoverState.requestedDataUrl
+      ) {
+        return false;
+      }
+      vinylCoverState.seq += 1;
+      const seq = vinylCoverState.seq;
+      vinylCoverState.rev = rev;
+      vinylCoverState.songKey = songKey;
+      vinylCoverState.requestedDataUrl = dataUrl;
+      vinylCoverState.status = 'placeholder';
+      if (vinylCoverState.coverTexture) {
+        disposeTexture(vinylCoverState.coverTexture);
+        vinylCoverState.coverTexture = null;
+      }
+      applyVinylFallback();
+      if (!dataUrl || vinylDisposed) return true;
+      if (!/^data:image\//i.test(dataUrl) || dataUrl === vinylCoverState.failedDataUrl) {
+        vinylCoverState.status = dataUrl === vinylCoverState.failedDataUrl ? 'failed' : 'placeholder';
+        return true;
+      }
+      vinylCoverState.status = 'loading';
+      const targetDataUrl = dataUrl;
+      // 本地 Three 构建不含 TextureLoader/Texture：用标准 Image 解码后绘制到 CanvasTexture，离线且兼容 data URL。
+      const image = new Image();
+      image.decoding = 'async';
+      image.onload = () => {
+        if (vinylDisposed || seq !== vinylCoverState.seq) return;
+        try {
+          const width = image.naturalWidth || image.width || 0;
+          const height = image.naturalHeight || image.height || 0;
+          if (!width || !height) throw new Error('empty cover image');
+          const canvas = document.createElement('canvas');
+          canvas.width = 512;
+          canvas.height = 512;
+          const ctx = canvas.getContext('2d');
+          const side = Math.min(width, height);
+          ctx.drawImage(
+            image,
+            Math.floor((width - side) / 2),
+            Math.floor((height - side) / 2),
+            side,
+            side,
+            0,
+            0,
+            512,
+            512,
+          );
+          const texture = new THREE.CanvasTexture(canvas);
+          if (THREE.SRGBColorSpace) texture.colorSpace = THREE.SRGBColorSpace;
+          if ('anisotropy' in texture) texture.anisotropy = 4;
+          if (vinylDisposed || seq !== vinylCoverState.seq) {
+            disposeTexture(texture);
+            return;
+          }
+          vinylCoverState.coverTexture = texture;
+          vinylCoverMaterial.map = texture;
+          vinylCoverMaterial.needsUpdate = true;
+          vinylCoverState.status = 'ready';
+        } catch {
+          if (vinylDisposed || seq !== vinylCoverState.seq) return;
+          vinylCoverState.failedDataUrl = targetDataUrl;
+          vinylCoverState.status = 'failed';
+          applyVinylFallback();
+        }
+      };
+      image.onerror = () => {
+        if (vinylDisposed || seq !== vinylCoverState.seq) return;
+        vinylCoverState.failedDataUrl = targetDataUrl;
+        vinylCoverState.status = 'failed';
+        applyVinylFallback();
+      };
+      image.src = dataUrl;
+      return true;
+    }
+
+    function disposeVinyl() {
+      if (vinylDisposed) return;
+      vinylDisposed = true;
+      vinylCoverState.seq += 1;
+      if (vinylCoverState.coverTexture) {
+        disposeTexture(vinylCoverState.coverTexture);
+        vinylCoverState.coverTexture = null;
+      }
+      disposeTexture(vinylFallbackTexture);
+    }
 
     // ---------- 换装部件（5 套）：每套部件独立材质，切换时淡入淡出 ----------
     function makeOutfitPart(id, where, parent, name) {
@@ -1752,11 +1967,6 @@
       mandarinZ: 0, mandarinZV: 0,
       mandarinX: 0, mandarinXV: 0,
     };
-    function springStep(value, velocity, target, stiffness, damping, dt) {
-      const acc = (target - value) * stiffness - velocity * damping;
-      const nextV = velocity + acc * dt;
-      return [value + nextV * dt, nextV];
-    }
     const OUTFIT_FADE_SECONDS = 0.32;
     let currentOutfit = 'classic';
     let previousOutfit = null;
@@ -1895,12 +2105,27 @@
       const rawDt = lastPoseTime == null ? 1 / 60 : Math.min(0.12, Math.max(0.001, t - lastPoseTime));
       lastPoseTime = t;
       advanceOutfitFade(rawDt);
-      // 挂在手臂上的部件（滑雪手套、追踪器、冰淇淋）只在该造型穿着时显示，避免隐性网格遮挡。
+      // 唱片封面盘与迷你播放器同节奏旋转：播放时顺时针 18s/圈，暂停减速到 0 并保留当前角度。
+      // 系统开启「减少动态效果」时与迷你播放器封面一致：停止旋转并保持当前角度。
+      const vinylPlayW = reduced ? 0 : playW;
+      vinylReducedMotion = reduced;
+      const vinylAngle = vinylSpin.step(rawDt, vinylPlayW);
+      vinylPivot.rotation.z = vinylAngle;
+      // 挂在手臂上的部件：滑雪手套保留为该造型装饰；追踪器冰淇淋等原手持道具全部隐藏。
       const snowWeight = outfitWeightOf('snow');
-      const trackWeight = outfitWeightOf('track');
       for (const extra of outfitRecords.snow.refs.armExtras || []) extra.visible = snowWeight > 0.001;
-      for (const extra of outfitRecords.track.refs.armExtras || []) extra.visible = trackWeight > 0.001;
-      const holdsProp = currentOutfit === 'worker';
+      for (const extra of outfitRecords.track.refs.armExtras || []) extra.visible = false;
+      // 固定手持黑胶后，所有造型的原始手持道具常隐；头饰、衣服、眼镜、气球等非手持装饰不受影响。
+      const hiddenHandProps = [
+        outfitRecords.worker.refs.brick,
+        outfitRecords.karaoke.refs.mic,
+        outfitRecords.track.refs.tool,
+        outfitRecords.precious.refs.cake,
+      ];
+      for (const prop of hiddenHandProps) {
+        if (prop) prop.visible = false;
+      }
+      const holdsProp = false;
       const holdTarget = action && playW > 0.02 ? 1 : 0;
       const holdRate = holdTarget > actionHoldW ? 14 : 3.2;
       actionHoldW += (holdTarget - actionHoldW) * (1 - Math.exp(-rawDt * holdRate));
@@ -1908,7 +2133,7 @@
       else if (actionHoldW > 0.999) actionHoldW = 1;
       const playYield = 1 - 0.65 * actionHoldW;
       const propPlayW = holdsProp ? playW : 0;
-      const freePlayW = currentOutfit !== 'worker' && currentOutfit !== 'karaoke' && currentOutfit !== 'track' ? playW : 0;
+      const freePlayW = playW;
       const playArmW = propPlayW * (1 - actionHoldW);
       const restArmW = idleW + playW - playArmW;
 
@@ -1919,6 +2144,13 @@
       const playSway = Math.sin(dancePhase);
       const playBob = Math.abs(Math.sin((t * Math.PI * 2) / 0.62));
       const breath = (idleW * idleBreath * 0.02 + sleepW * sleepBreath * 0.012) * (reduced ? 0.45 : 1);
+
+      // 黑胶盘随身体呼吸和听歌轻轻起伏，但中心始终贴着右手，不脱离持握位置。
+      vinylHolder.position.y =
+        VINYL_BASE_POS[1] +
+        (0.008 * Math.sin(t * 1.7) + playW * 0.022 * playBob * playYield + beatPulse * 0.012) * motion;
+      vinylHolder.rotation.z =
+        VINYL_BASE_ROT[2] + 0.024 * Math.sin(t * 1.15) * motion + playW * 0.028 * playSway * motion * playYield;
 
       let rootY = playW * playBob * 0.032 * motion * playYield + sleepW * -0.055 + happyJump * 0.16 + beatPulse * 0.058;
       if (act) rootY += act.root.y;
@@ -2167,31 +2399,12 @@
       armRx += playArmW * 0.04 * Math.sin(dancePhase * 2) * motion;
       armRzR += playArmW * 0.03 * playSway * motion;
       armRzL -= playArmW * 0.03 * playSway * motion;
-      // 不抱道具的造型（经典 / 雨衣 / 浴帽 / 游泳）听歌时手臂跟着节奏自然摆动，对齐 GitHub 默认款的空手陪伴感。
+      // 所有造型听歌时左臂都自然跟拍；右臂统一由下方持握姿态接管，不再做麦克风/追踪器专属动作。
       if (freePlayW > 0) {
         const wave = 0.55 + 0.45 * Math.sin(dancePhase * 2);
         armRx += -0.34 * freePlayW * wave * motion;
         armRzR -= 0.42 * freePlayW * (0.55 + 0.45 * playSway) * motion;
         armRzL += 0.42 * freePlayW * (0.55 - 0.45 * playSway) * motion;
-      }
-      // 卡拉OK：右手把麦克风举到嘴边，左手随节拍轻轻打拍子。
-      if (currentOutfit === 'karaoke' && playW > 0.001) {
-        const karaokeArmW = playW * (1 - actionHoldW);
-        const micBob = 0.055 * Math.sin(dancePhase * 2) * motion;
-        armRxR += karaokeArmW * (-1.52 + micBob - armRxR);
-        armRzR += karaokeArmW * (-0.16 - armRzR);
-        const leftWave = 0.5 + 0.5 * Math.sin(dancePhase * 2);
-        armRxL += karaokeArmW * (-0.42 * leftWave);
-        armRzL += karaokeArmW * (-0.34 * motion);
-      }
-      // 快乐追踪：左手举蓝追踪器、右手拿双球冰淇淋，待机和听歌都轻轻晃动。
-      if (currentOutfit === 'track' && (idleW > 0.001 || playW > 0.001)) {
-        const trackHoldW = Math.max(idleW, playW) * (1 - 0.45 * actionHoldW);
-        const trackBob = 0.05 * Math.sin(t * 1.9) * motion + playW * 0.04 * Math.sin(dancePhase * 2) * motion;
-        armRxL += trackHoldW * (-1.04 + trackBob - armRxL);
-        armRzL += trackHoldW * (0.14 - armRzL);
-        armRxR += trackHoldW * (-0.82 - trackBob * 0.7 - armRxR);
-        armRzR += trackHoldW * (-0.1 - armRzR);
       }
       armRx += beatPulse * 0.045;
       armRzR += beatPulse * 0.04 * beatSide;
@@ -2220,6 +2433,14 @@
         armRzR += 0.07 * gaitBoost * roamW;
         armRzL -= 0.07 * gaitBoost * roamW;
       }
+      // 右手固定持握黑胶盘：覆盖听歌、开心、互动与散步对右臂的影响；左臂继续保留动作表现。
+      const vinylHoldRx =
+        VINYL_HOLD_RX +
+        playW * (0.03 * Math.sin(dancePhase * 2) * motion * playYield) +
+        beatPulse * 0.02;
+      const vinylHoldRz = VINYL_HOLD_RZ + 0.016 * Math.sin(t * 1.35) * motion;
+      armRxR = vinylHoldRx;
+      armRzR = vinylHoldRz;
       armR.position.set(BASE.armPosR[0], BASE.armPosR[1], BASE.armPosR[2]);
       armL.position.set(BASE.armPosL[0], BASE.armPosL[1], BASE.armPosL[2]);
       armR.rotation.set(armRxR, 0, armRzR);
@@ -2311,9 +2532,14 @@
 
       lastModelDebug = {
         actionHold: Number(actionHoldW.toFixed(3)),
-        karaokeMicVisible: Boolean(karaokeMic && karaokeMic.parent && karaokeMic.parent.visible),
+        karaokeMicVisible: Boolean(karaokeMic && karaokeMic.visible),
         snowMittenVisible: Boolean(snowArmExtras[0] && snowArmExtras[0].visible),
-        trackPropsVisible: Boolean(trackArmExtras[0] && trackArmExtras[0].visible),
+        trackPropsVisible: Boolean(
+          (outfitRecords.track.refs.tool && outfitRecords.track.refs.tool.visible) ||
+            (trackArmExtras[0] && trackArmExtras[0].visible),
+        ),
+        brickVisible: Boolean(brick && brick.visible),
+        cakeVisible: Boolean(preciousCake && preciousCake.visible),
         playArmWeight: Number(playArmW.toFixed(3)),
         outfit: currentOutfit,
         previousOutfit,
@@ -2322,6 +2548,17 @@
         roamBlend: Number(roamW.toFixed(3)),
         roamMode,
         gait: Number(gaitSin.toFixed(3)),
+        vinylCover: {
+          rev: vinylCoverState.rev,
+          songKey: vinylCoverState.songKey,
+          status: vinylCoverState.status,
+          hasCover: Boolean(vinylCoverState.coverTexture),
+          spinDeg: Number(((vinylAngle * 180) / Math.PI).toFixed(2)),
+          spinSpeedDegPerSec: Number(vinylSpin.getDegreesPerSecond().toFixed(2)),
+          spinVelocity: Number(vinylSpin.getVelocity().toFixed(3)),
+          reducedMotion: vinylReducedMotion,
+          handHeld: true,
+        },
       };
 
       // ---------- 喂橘子道具 ----------
@@ -2359,6 +2596,8 @@
       parts,
       updatePose,
       setOutfit,
+      setCover,
+      dispose: disposeVinyl,
       getOutfit: () => currentOutfit,
       getDebug,
       meta: {
@@ -2369,5 +2608,6 @@
     };
   }
 
-  root.Pet3DLulu = { createModel };
+  root.Pet3DLulu = { createModel, createVinylSpin, VINYL_REV_SECONDS };
+  if (typeof module === 'object' && module.exports) module.exports = root.Pet3DLulu;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -11,16 +11,18 @@
     <main id="controlsStage" class="controls-stage" data-playing="false" data-style="glass" data-panel-placement="up">
       <div id="controlsPill" class="controls-pill" role="group" aria-label="桌宠播放控制">
         <div class="now-row">
-          <button type="button" class="cover-btn" data-action="focus" aria-label="打开 Folia" title="打开 Folia">
-            <span id="coverFallback" class="cover-fallback" aria-hidden="true">
-              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                <path d="M9.2 17.5V7.2l8.2-2v10.2" />
-                <circle cx="7.1" cy="17.6" r="2.1" />
-                <circle cx="15.3" cy="15.4" r="2.1" />
-              </svg>
-            </span>
-            <img id="coverImg" class="cover-img" alt="" decoding="async" hidden />
-          </button>
+          <div class="cover-slot">
+            <button type="button" class="cover-btn" data-action="focus" aria-label="打开 Folia" aria-description="单击打开 Folia，双击让桌宠回应">
+  <span class="cover-fallback" aria-hidden="true">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M9.2 17.5V7.2l8.2-2v10.2" />
+      <circle cx="7.1" cy="17.6" r="2.1" />
+      <circle cx="15.3" cy="15.4" r="2.1" />
+    </svg>
+  </span>
+  <img id="coverImg" class="cover-img" alt="" decoding="async" hidden />
+</button>
+          </div>
           <div class="track-info">
             <div id="trackTitle" class="track-title" title="还没有在播放">还没有在播放</div>
             <div class="track-meta">
@@ -34,6 +36,11 @@
           <button type="button" class="icon-btn like-btn" data-action="like" aria-label="收藏当前歌曲" aria-pressed="false" title="收藏当前歌曲" disabled>
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
               <path d="M12 20.1c-4.7-2.9-7.8-5.4-7.8-9.1a4.2 4.2 0 0 1 7.1-3l.7.8.7-.8a4.2 4.2 0 0 1 7.1 3c0 3.7-3.1 6.2-7.8 9.1Z" />
+            </svg>
+          </button>
+          <button type="button" id="alwaysVisibleBtn" class="icon-btn always-visible-btn" data-action="always-visible" aria-label="迷你播放器常显：已关闭，点击开启始终显示" aria-pressed="false" title="常显：关 · 点击开启始终显示">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M9.3 4.2h5.4l-.8 4.2 2.6 2.2v1.6h-3.1v4l-1.4 2.2-1.4-2.2v-4H7.5v-1.6l2.6-2.2-.8-4.2Z" />
             </svg>
           </button>
           <button type="button" class="icon-btn playlist-btn" data-action="playlist" aria-label="收藏到歌单" aria-haspopup="dialog" aria-expanded="false" title="收藏到歌单" disabled>
@@ -71,6 +78,15 @@
                 <path d="m17.6 4.8 2.4 2.2-2.4 2.2M17.6 12.5l2.4 2.2-2.4 2.2" />
               </svg>
             </button>
+            <button type="button" id="loopBtn" class="control-btn control-btn-loop" data-action="loop-next" aria-label="播放模式：顺序播放" title="播放模式：顺序播放（点击切换）">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M17 4.5 20 7.5l-3 3" />
+                <path d="M20 7.5H8.5a4 4 0 0 0-4 4V13" />
+                <path d="M7 19.5 4 16.5l3-3" />
+                <path d="M4 16.5h11.5a4 4 0 0 0 4-4V11" />
+              </svg>
+              <span class="loop-one-mark" aria-hidden="true">1</span>
+            </button>
           </div>
           <span class="controls-divider" aria-hidden="true"></span>
           <input
@@ -85,8 +101,22 @@
             aria-valuetext="0:00 / 0:00"
             disabled
           />
-          <span id="timeLabel" class="time-label" aria-hidden="true">0:00 / 0:00</span>
+          <span id="timeLabel" class="time-label" role="button" tabindex="0" aria-label="切换时间显示：已播与总时长" aria-description="点击切换已播、剩余与总时长；在进度条上滚动鼠标滚轮可快退或快进 5 秒">0:00 / 0:00</span>
         </div>
+        <span id="beatBars" class="beat-bars" aria-hidden="true">
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        </span>
         <span id="controlsLive" class="sr-only" role="status" aria-live="polite"></span>
       </div>
       <div id="controlsToast" class="controls-toast" role="status" aria-live="polite" aria-atomic="true" data-tone="success" hidden>
@@ -105,6 +135,23 @@
         </span>
         <span id="controlsToastText" class="controls-toast-text"></span>
       </div>
+      <div id="resizeHandles" class="resize-handles" aria-label="调整迷你播放器大小">
+        <span class="resize-handle resize-n" data-resize-edge="n" aria-hidden="true"></span>
+        <span class="resize-handle resize-s" data-resize-edge="s" aria-hidden="true"></span>
+        <span class="resize-handle resize-e" data-resize-edge="e" aria-hidden="true"></span>
+        <span class="resize-handle resize-w" data-resize-edge="w" aria-hidden="true"></span>
+        <span class="resize-handle resize-ne" data-resize-edge="ne" aria-hidden="true"></span>
+        <span class="resize-handle resize-nw" data-resize-edge="nw" aria-hidden="true"></span>
+        <span class="resize-handle resize-sw" data-resize-edge="sw" aria-hidden="true"></span>
+        <button
+          type="button"
+          id="resizeGrip"
+          class="resize-handle resize-grip"
+          data-resize-edge="se"
+          aria-label="拖动调整迷你播放器大小，双击或按回车恢复默认尺寸"
+          title="拖动调整大小 · 双击恢复默认"
+        ></button>
+      </div>
       <section id="playlistPanel" class="playlist-panel" role="dialog" aria-label="收藏到歌单" hidden>
         <header class="playlist-head">
           <div class="playlist-heading">
@@ -121,7 +168,7 @@
         <div id="playlistSearchWrap" class="playlist-search-wrap" hidden>
           <input id="playlistSearch" class="playlist-search" type="search" placeholder="搜索歌单" aria-label="搜索歌单" autocomplete="off" spellcheck="false" />
         </div>
-        <div id="playlistBody" class="playlist-body">
+        <div class="playlist-body">
           <div id="playlistLoading" class="playlist-state" hidden>
             <span class="playlist-spinner" aria-hidden="true"></span>
             <span id="playlistLoadingText">正在读取歌单…</span>

@@ -55,13 +55,13 @@ test('M7 行为导演：支持注入与更新称呼，台词池已扩充', () =>
   assert.ok(defs.lookAround.duration >= 3.0);
   director.setNickname('小豆');
   assert.equal(director.getState().nickname, '小豆');
-  assert.ok(Array.isArray(behavior.ACTIONS) && behavior.ACTIONS.length >= 15, '自主动作池应保持丰富');
+  assert.ok(Array.isArray(behavior.ACTIONS) && behavior.ACTIONS.length >= 14, '自主动作池应保持丰富');
   const stretchLines = defs.stretch.bubbles || [];
   assert.ok(stretchLines.length >= 4, '主要动作台词应扩充到 4 句以上');
 });
 
 test('M7 接线：自由摆放 / 休息模式 / 随机彩蛋 / 双眨眼均已接入，拖拽物理已移除', () => {
-  const main = read('main.cjs');
+  const main = [read('main.cjs'), read('main/cover-sync.cjs'), read('main/manager-ipc.cjs'), read('main/context-menu.cjs')].join('\n');
   for (const token of [
     'setRestMode',
     'triggerRandomEmote',
@@ -102,7 +102,7 @@ test('M7 接线：自由摆放 / 休息模式 / 随机彩蛋 / 双眨眼均已�
 });
 
 test('拖动松手后自由停留在屏幕任意位置（不再拎起下落或边缘吸附）', () => {
-  const main = read('main.cjs');
+  const main = [read('main.cjs'), read('main/cover-sync.cjs'), read('main/manager-ipc.cjs'), read('main/context-menu.cjs')].join('\n');
   const dragEndAt = main.indexOf('function dragEnd');
   assert.ok(dragEndAt > 0);
   const dragEndBlock = main.slice(dragEndAt, main.indexOf('// ---------- 形象资源', dragEndAt));
@@ -120,14 +120,14 @@ test('拖动松手后自由停留在屏幕任意位置（不再拎起下落或�
 
   const pet3d = read('pet3d/pet3d.js');
   assert.ok(!/setHeld|triggerLand|pose\.held/.test(pet3d), 'pet3d 不应再保留拎起 / 落地接口与姿态');
-  for (const modelPath of ['pet3d/lulu-model.js', 'pet3d/xiaohe-model.js']) {
+  for (const modelPath of ['pet3d/lulu-model.js']) {
     const model = read(modelPath);
     assert.ok(!/pose\.held|heldW|landSquash|\bheld\b/.test(model), `${modelPath} 不应再保留拎起 / 落地姿态项`);
   }
 });
 
 test('按住拖动时窗口尺寸保持不变（修复 useContentSize 叠加变大）', () => {
-  const main = read('main.cjs');
+  const main = [read('main.cjs'), read('main/cover-sync.cjs'), read('main/manager-ipc.cjs'), read('main/context-menu.cjs')].join('\n');
   assert.ok(!/useContentSize:\s*true/.test(main), '透明桌宠/歌词窗口不能使用 useContentSize，否则 setBounds 会按内容区反复撑大外框');
 
   const clampStart = main.indexOf('function clampToDisplay');

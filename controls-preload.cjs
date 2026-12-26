@@ -17,6 +17,12 @@ contextBridge.exposeInMainWorld('desktopPlaybackControls', {
     ipcRenderer.on('desktop-controls:cover', listener);
     return () => ipcRenderer.removeListener('desktop-controls:cover', listener);
   },
+  onBeat: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('desktop-controls:beat', listener);
+    return () => ipcRenderer.removeListener('desktop-controls:beat', listener);
+  },
   onVisibility: (callback) => {
     if (typeof callback !== 'function') return () => {};
     const listener = (_event, payload) => callback(payload);
@@ -43,4 +49,14 @@ contextBridge.exposeInMainWorld('desktopPlaybackControls', {
         : { action: String(action || ''), payload: payload && typeof payload === 'object' ? payload : null },
     ),
   setInteraction: (active) => ipcRenderer.send('desktop-controls:interaction', { active: Boolean(active) }),
+  contextMenu: () => ipcRenderer.send('desktop-controls:context-menu'),
+  resize: (payload) => {
+    const data = payload && typeof payload === 'object' ? payload : {};
+    ipcRenderer.send('desktop-controls:resize', {
+      phase: String(data.phase || ''),
+      edge: data.edge === undefined ? '' : String(data.edge),
+      screenX: Number.isFinite(Number(data.screenX)) ? Number(data.screenX) : 0,
+      screenY: Number.isFinite(Number(data.screenY)) ? Number(data.screenY) : 0,
+    });
+  },
 });

@@ -11,6 +11,8 @@
   --mood-color: #fde68a;
   --mood-soft: transparent;
   --mood-ring: rgba(253, 230, 138, 0.2);
+  --cover-color: transparent;
+  --cover-glow: transparent;
 }
 
 * {
@@ -62,15 +64,154 @@ body {
 }
 
 .controls-stage.has-panel .controls-pill {
-  height: 72px;
-  flex: 0 0 72px;
+  height: 84px;
+  flex: 0 0 84px;
+  justify-content: center;
+  padding: 5px 7px;
+}
+
+.controls-stage.has-panel .beat-bars {
+  height: 5px;
+}
+
+/* 迷你播放器边 / 角缩放热区：本身透明，不参与布局；保持 1px 级细边不遮挡按钮。 */
+.resize-handles {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
+.controls-stage.is-visible .resize-handles {
+  opacity: 1;
+}
+
+.controls-stage.has-panel .resize-handles {
+  display: none;
+}
+
+.resize-handle {
+  position: absolute;
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.resize-n {
+  top: 0;
+  left: 12px;
+  right: 12px;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.resize-s {
+  bottom: 0;
+  left: 14px;
+  right: 16px;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.resize-e {
+  top: 12px;
+  right: 0;
+  bottom: 12px;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.resize-w {
+  top: 12px;
+  left: 0;
+  bottom: 12px;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.resize-ne {
+  top: 0;
+  right: 0;
+  width: 13px;
+  height: 13px;
+  cursor: nesw-resize;
+}
+
+.resize-nw {
+  top: 0;
+  left: 0;
+  width: 13px;
+  height: 13px;
+  cursor: nwse-resize;
+}
+
+.resize-sw {
+  bottom: 0;
+  left: 0;
+  width: 13px;
+  height: 13px;
+  cursor: nesw-resize;
+}
+
+.resize-grip {
+  right: 2px;
+  bottom: 2px;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  border-radius: 0 0 7px 0;
+  opacity: 0.34;
+  outline: none;
+  background:
+    radial-gradient(circle, rgba(255, 255, 255, 0.9) 0 1px, transparent 1.3px) 9px 9px / 4px 4px no-repeat,
+    radial-gradient(circle, rgba(255, 255, 255, 0.62) 0 1px, transparent 1.3px) 5px 5px / 4px 4px no-repeat,
+    radial-gradient(circle, rgba(255, 255, 255, 0.74) 0 1px, transparent 1.3px) 5px 9px / 4px 4px no-repeat;
+  transition: opacity 0.16s ease, background-color 0.16s ease;
+}
+
+.resize-grip:hover,
+.resize-grip:focus-visible {
+  opacity: 0.9;
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+.resize-grip:focus-visible {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.72);
+}
+
+.controls-stage[data-style='transparent'] .resize-grip {
+  opacity: 0.22;
+}
+
+.controls-stage[data-style='transparent'] .resize-grip:hover,
+.controls-stage[data-style='transparent'] .resize-grip:focus-visible {
+  opacity: 0.8;
+}
+
+.controls-stage.is-resizing {
+  transition: none;
+}
+
+.controls-stage.is-resizing .controls-pill {
+  transition: none;
+  outline: 2px solid rgba(147, 197, 253, 0.92);
+  outline-offset: -1px;
+}
+
+.controls-stage.is-resizing .resize-grip {
+  opacity: 1;
 }
 
 /* 歌单 / 收藏结果提示：叠在迷你播放器中央的本地 toast，不依赖宿主提示条。 */
 .controls-toast {
   position: absolute;
   left: 50%;
-  top: 50%;
+  top: min(50%, 45px);
   z-index: 8;
   display: flex;
   align-items: center;
@@ -95,6 +236,10 @@ body {
 
 .controls-toast[hidden] {
   display: none !important;
+}
+
+.controls-stage.has-panel .controls-toast {
+  top: 50%;
 }
 
 .controls-toast.is-show {
@@ -143,7 +288,7 @@ body {
 
 .controls-toast-text {
   min-width: 0;
-  max-width: 228px;
+  max-width: 286px;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 11.5px;
@@ -153,22 +298,44 @@ body {
 }
 
 .controls-pill {
+  position: relative;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 2px;
   width: 100%;
   height: 100%;
-  padding: 5px 7px;
+  padding: 7px 7px 5px;
   border-radius: 18px;
   background:
     linear-gradient(125deg, var(--mood-soft), transparent 54%),
+    radial-gradient(120% 150% at 10% 100%, var(--cover-glow), transparent 62%),
     var(--pill-bg);
   box-shadow:
     0 5px 15px rgba(0, 0, 0, 0.3),
     inset 0 0 0 1px var(--pill-border);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
+}
+
+/* 封面取色 → 胶囊底部 2px 光带（透明样式自动降低存在感）。 */
+.controls-pill::after {
+  content: '';
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 1px;
+  height: 2px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, transparent, var(--cover-color) 18%, var(--cover-color) 82%, transparent);
+  box-shadow: 0 0 7px var(--cover-glow);
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  pointer-events: none;
+}
+
+.controls-stage.has-cover-accent .controls-pill::after {
+  opacity: 0.9;
 }
 
 /* ---------- 三档外观：glass（默认）/ light（轻透玻璃）/ transparent（透明） ---------- */
@@ -214,6 +381,18 @@ body {
   box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+}
+
+.controls-stage[data-style='transparent'] .controls-pill::after {
+  left: 22px;
+  right: 22px;
+  bottom: 2px;
+  opacity: 0;
+  box-shadow: none;
+}
+
+.controls-stage[data-style='transparent'].has-cover-accent .controls-pill::after {
+  opacity: 0.55;
 }
 
 .controls-stage[data-style='transparent'] .track-title {
@@ -285,8 +464,60 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 31px;
+  height: 44px;
   min-width: 0;
+}
+
+.cover-slot {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cover-slot .cover-btn {
+  z-index: 2;
+}
+
+/* 底部节拍频谱带：顶部控制区保持固定高度，窗口拉高后新增高度全部给频谱；柱数随宽度动态重建并保持密排。 */
+.beat-bars {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 3px;
+  z-index: 2;
+  height: clamp(5px, calc(100vh - 88px), 172px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1px;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  pointer-events: none;
+}
+
+.beat-bars.is-active {
+  opacity: 0.92;
+}
+
+.beat-bars i {
+  display: block;
+  flex: 1 1 0;
+  min-width: 1px;
+  max-width: 2px;
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(to top, var(--cover-color, var(--mood-color)), rgba(255, 255, 255, 0.84));
+  transform-origin: center bottom;
+  transform: scaleY(var(--bar-scale, 0.18));
+  transition: transform 90ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.controls-stage[data-style='transparent'] .beat-bars.is-active {
+  opacity: 0.58;
 }
 
 .cover-btn {
@@ -294,8 +525,8 @@ body {
   -webkit-appearance: none;
   margin: 0;
   padding: 0;
-  width: 30px;
-  height: 30px;
+  width: 44px;
+  height: 44px;
   flex: 0 0 auto;
   position: relative;
   overflow: hidden;
@@ -317,8 +548,8 @@ body {
 }
 
 .cover-btn svg {
-  width: 15px;
-  height: 15px;
+  width: 22px;
+  height: 22px;
   display: block;
   fill: none;
   stroke: currentColor;
@@ -360,6 +591,16 @@ body {
 
 .cover-btn.has-cover .cover-fallback {
   opacity: 0;
+}
+
+/* 播放时封面缓慢旋转，暂停时定格在当前角度。 */
+.cover-btn.has-cover .cover-img {
+  animation: cover-spin 18s linear infinite;
+  animation-play-state: paused;
+}
+
+.controls-stage[data-playing='true'] .cover-btn.has-cover .cover-img {
+  animation-play-state: running;
 }
 
 .cover-btn:hover {
@@ -424,6 +665,22 @@ body {
   text-overflow: ellipsis;
   padding: 3px 4px;
   margin: -3px -4px;
+}
+
+/* 关闭侧边歌词浮窗时，第二行以单行歌词兜底（替代歌手 / 氛围标签）。 */
+.track-artist.is-lyric {
+  flex: 1 1 auto;
+  color: rgba(255, 255, 255, 0.86);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.controls-stage[data-style='light'] .track-artist.is-lyric {
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.controls-stage[data-style='transparent'] .track-artist.is-lyric {
+  color: #ffffff;
 }
 
 .mood-chip {
@@ -513,6 +770,22 @@ body {
   fill: #fb7185;
   stroke: #fb7185;
   transform: scale(1.06);
+}
+
+.always-visible-btn.is-active {
+  color: var(--icon-active);
+  background: rgba(253, 230, 138, 0.16);
+}
+
+.always-visible-btn.is-active svg {
+  fill: rgba(253, 230, 138, 0.42);
+  stroke: var(--icon-active);
+  transform: scale(1.04);
+}
+
+.always-visible-btn.is-active:hover:not(:disabled) {
+  color: var(--icon-active);
+  background: rgba(253, 230, 138, 0.24);
 }
 
 .playlist-btn.is-open {
@@ -904,13 +1177,19 @@ body {
   }
 }
 
+@keyframes cover-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* ---------- 第二行：播放按钮 + 进度条 + 时间 ---------- */
 
 .transport-row {
   display: flex;
   align-items: center;
   gap: 3px;
-  height: 27px;
+  height: 25px;
   min-width: 0;
 }
 
@@ -974,6 +1253,31 @@ body {
 .control-btn-main:hover {
   color: #fff3c4;
   background: rgba(253, 230, 138, 0.26);
+}
+
+.control-btn-loop {
+  position: relative;
+}
+
+.control-btn-loop.is-active {
+  color: var(--icon-active);
+  background: var(--mood-ring);
+}
+
+.control-btn-loop .loop-one-mark {
+  position: absolute;
+  right: 3px;
+  bottom: 2px;
+  font-size: 7px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.control-btn-loop.is-loop-one .loop-one-mark {
+  opacity: 1;
 }
 
 .control-btn-main .icon-pause {
@@ -1050,14 +1354,54 @@ body {
 }
 
 .time-label {
+  appearance: none;
+  -webkit-appearance: none;
   flex: 0 0 auto;
   min-width: 57px;
-  text-align: right;
+  margin: 0 0 0 -2px;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  text-align: center;
+  font: inherit;
   font-size: 9.5px;
   line-height: 1;
-  color: rgba(255, 255, 255, 0.58);
+  color: rgba(255, 255, 255, 0.78);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  cursor: pointer;
+  outline: none;
+  transition: color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease, transform 0.09s ease;
+}
+
+.time-label:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.17);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
+}
+
+.time-label:active {
+  transform: scale(0.94);
+}
+
+.time-label:focus-visible {
+  box-shadow:
+    0 0 0 1.5px rgba(253, 230, 138, 0.76),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+.controls-stage[data-style='transparent'] .time-label {
+  background: rgba(0, 0, 0, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+
+.controls-stage[data-style='transparent'] .time-label:hover,
+.controls-stage[data-style='transparent'] .time-label:focus-visible {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
 }
 
 .sr-only {
@@ -1122,7 +1466,10 @@ body {
   .control-btn,
   .icon-btn,
   .cover-btn,
-  .progress-slider::-webkit-slider-thumb {
+  .progress-slider::-webkit-slider-thumb,
+  .beat-bars,
+  .beat-bars i,
+  .time-label {
     transition: none;
   }
 
@@ -1132,7 +1479,8 @@ body {
   .control-btn.is-denied,
   .icon-btn.is-denied,
   .cover-btn.is-denied,
-  .progress-slider.is-denied {
+  .progress-slider.is-denied,
+  .cover-btn.has-cover .cover-img {
     animation: none;
   }
 

@@ -41,16 +41,10 @@
     return STATES.includes(value) ? value : 'idle';
   }
 
-  // 只有内置形象（小核 / 噜噜）+ 各自 3D 开关开启 + 模型与 WebGL 可用 + 未失败时才走 3D 渲染。
+  // 只有内置 3D 噜噜 + 模型与 WebGL 可用 + 未失败时才走 3D 渲染；自定义形象固定走 2D。
   function shouldUse3D(input) {
     const options = input && typeof input === 'object' ? input : {};
-    const flagKey = options.skin === 'xiaohe'
-      ? 'xiaohe3d'
-      : options.skin === 'lulu'
-        ? 'lulu3d'
-        : null;
-    if (!flagKey) return false;
-    if (options[flagKey] === false || options[flagKey] === 0) return false;
+    if (options.skin !== 'lulu') return false;
     if (options.failed === true) return false;
     if (options.hasThree === false) return false;
     if (options.hasWebGL === false) return false;
@@ -126,11 +120,10 @@
     let lastEvent = null;
     let lastActionEvent = null;
 
-    // 自主行为导演：小核 / 噜噜共用动作时序与冷却，口吻和专属动作按 model 区分；未显式开启 autonomy 时保持旧测试路径。
+    // 自主行为导演：动作时序与冷却、口吻均由噜噜统一处理；未显式开启 autonomy 时保持旧测试路径。
     const behavior = behaviorCore && typeof behaviorCore.createBehaviorDirector === 'function'
       ? behaviorCore.createBehaviorDirector({
           rng,
-          model: opts.model === 'xiaohe' ? 'xiaohe' : 'lulu',
           nickname: opts.nickname,
           autonomy: opts.autonomy === true,
           reducedMotion,

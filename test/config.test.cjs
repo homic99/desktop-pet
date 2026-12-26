@@ -21,6 +21,7 @@ const {
   clampSize,
   clampSetting,
   sanitizeConfig,
+  sanitizeConfigPatch,
   loadConfig,
   saveConfig,
 } = require('../lib/config.cjs');
@@ -38,15 +39,15 @@ test('默认配置符合 M1 约定（140px）', () => {
   assert.equal(config.alwaysOnTop, true);
   assert.equal(config.size, SIZE_DEFAULT);
   assert.equal(config.size, 140);
-  assert.equal(config.skin, 'xiaohe');
+  assert.equal(config.skin, 'lulu');
   assert.equal(config.position, null);
   assert.equal(config.lyricBubble, true);
   assert.equal(config.lyricFontSize, LYRIC_FONT_SIZE_DEFAULT);
   assert.equal(config.lyricFontSize, 14);
   assert.equal(config.lyricDisplay, 'transparent');
   assert.equal(config.lyricColor, '#ffffff');
-  assert.equal(config.lulu3d, true);
-  assert.equal(config.xiaohe3d, true);
+  assert.equal('lulu3d' in config, false);
+  assert.equal('xiaohe3d' in config, false);
   assert.equal(config.autonomousBehavior, true);
   assert.equal(config.autonomousBubble, true);
   assert.equal(config.desktopRoam, true);
@@ -131,7 +132,7 @@ test('M6 旧配置缺少自主行为 / 偶尔冒泡 / 桌面散步时默认开�
 });
 
 test('v0.9.5 起旧配置中的喝水 / 久坐提醒字段自动丢弃，旧番茄钟字段同样丢弃', () => {
-  const migrated = sanitizeConfig({ version: 2, skin: 'lulu', lulu3d: true });
+  const migrated = sanitizeConfig({ version: 2, skin: 'lulu' });
   assert.equal('waterReminder' in migrated, false);
   assert.equal('waterIntervalMin' in migrated, false);
   assert.equal('sedentaryReminder' in migrated, false);
@@ -149,7 +150,7 @@ test('v0.9.5 起旧配置中的喝水 / 久坐提醒字段自动丢弃，旧番�
     sedentaryIntervalMin: 90,
   });
   assert.equal(legacy.skin, 'lulu');
-  assert.equal(legacy.lulu3d, false);
+  assert.equal('lulu3d' in legacy, false);
   assert.equal('waterReminder' in legacy, false);
   assert.equal('waterIntervalMin' in legacy, false);
   assert.equal('sedentaryReminder' in legacy, false);
@@ -212,32 +213,33 @@ test('M4 节拍律动旧配置自动补默认值，强度限制在 20~100 并可
   }
 });
 
-test('旧配置缺少 lulu3d 时默认开启，显式关闭时保留', () => {
-  assert.equal(sanitizeConfig({ version: 2, skin: 'lulu' }).lulu3d, true);
-  assert.equal(sanitizeConfig({ version: 2, skin: 'lulu', lulu3d: false }).lulu3d, false);
-  assert.equal(sanitizeConfig({ lulu3d: 0 }).lulu3d, false);
-});
-
-test('M5 旧配置缺少 xiaohe3d 时默认开启，显式关闭时保留并可保存读回', () => {
-  const migrated = sanitizeConfig({ version: 2, skin: 'xiaohe' });
-  assert.equal(migrated.xiaohe3d, true);
-  assert.equal(migrated.lulu3d, true);
+test('旧配置的 lulu3d / xiaohe3d 开关自动丢弃，skin=xiaohe 自动迁移为 lulu 并可保存读回', () => {
+  const migrated = sanitizeConfig({ version: 2, skin: 'xiaohe', lulu3d: false, xiaohe3d: false });
+  assert.equal(migrated.skin, 'lulu');
+  assert.equal('lulu3d' in migrated, false);
+  assert.equal('xiaohe3d' in migrated, false);
   assert.equal(migrated.version, 2);
-  assert.equal(sanitizeConfig({ xiaohe3d: false }).xiaohe3d, false);
-  assert.equal(sanitizeConfig({ xiaohe3d: 0 }).xiaohe3d, false);
-  // 两个内置 3D 开关互不影响
-  const onlyLulu = sanitizeConfig({ skin: 'lulu', xiaohe3d: false, lulu3d: true });
-  assert.equal(onlyLulu.xiaohe3d, false);
-  assert.equal(onlyLulu.lulu3d, true);
+  assert.equal('lulu3d' in sanitizeConfig({ lulu3d: 0 }), false);
+  assert.equal('xiaohe3d' in sanitizeConfig({ xiaohe3d: 0 }), false);
 
   const dir = tempDir();
   try {
-    const saved = saveConfig(dir, { skin: 'xiaohe', xiaohe3d: false });
-    assert.equal(saved.xiaohe3d, false);
-    assert.equal(saved.lulu3d, true);
+    fs.writeFileSync(
+      path.join(dir, 'config.json'),
+      JSON.stringify({ version: 2, skin: 'xiaohe', xiaohe3d: false, lulu3d: false }),
+      'utf8',
+    );
     const loaded = loadConfig(dir);
-    assert.equal(loaded.xiaohe3d, false);
-    assert.equal(loaded.lulu3d, true);
+    assert.equal(loaded.skin, 'lulu');
+    assert.equal('xiaohe3d' in loaded, false);
+    assert.equal('lulu3d' in loaded, false);
+    const saved = saveConfig(dir, loaded);
+    assert.equal(saved.skin, 'lulu');
+    assert.equal('xiaohe3d' in saved, false);
+    assert.equal('lulu3d' in saved, false);
+    const raw = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
+    assert.equal('xiaohe3d' in raw, false);
+    assert.equal('lulu3d' in raw, false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -297,7 +299,7 @@ test('非法值会被安全归一化', () => {
   assert.equal(config.visible, false);
   assert.equal(config.locked, false);
   assert.equal(config.alwaysOnTop, false);
-  assert.equal(config.skin, 'xiaohe');
+  assert.equal(config.skin, 'lulu');
   assert.equal(config.size, 360);
   assert.deepEqual(config.position, { x: 13, y: -3 });
   assert.equal(config.lyricBubble, false);
@@ -368,23 +370,56 @@ test('配置损坏时回退默认值并保留 .bad 备份', () => {
   }
 });
 
-test('自定义形象 ID 仅在调用方声明有效时保留，否则回退到小核同学', () => {
+test('自定义形象 ID 仅在调用方声明有效时保留，否则回退到内置噜噜', () => {
   const customId = 'custom-abc12345';
   const raw = { skin: customId, size: 180, lyricBubble: false };
-  assert.equal(sanitizeConfig(raw).skin, 'xiaohe');
-  const accepted = sanitizeConfig(raw, ['xiaohe', 'lulu', customId]);
+  assert.equal(sanitizeConfig(raw).skin, 'lulu');
+  const accepted = sanitizeConfig(raw, ['lulu', customId]);
   assert.equal(accepted.skin, customId);
   assert.equal(accepted.size, 180);
   assert.equal(accepted.lyricBubble, false);
 
   const dir = tempDir();
   try {
-    const saved = saveConfig(dir, { ...raw, skin: customId }, ['xiaohe', 'lulu', customId]);
+    const saved = saveConfig(dir, { ...raw, skin: customId }, ['lulu', customId]);
     assert.equal(saved.skin, customId);
-    assert.equal(loadConfig(dir, ['xiaohe', 'lulu', customId]).skin, customId);
+    assert.equal(loadConfig(dir, ['lulu', customId]).skin, customId);
     // 自定义形象被删除后，下次读取自动回到默认皮肤，不会卡在失效 ID 上
-    assert.equal(loadConfig(dir).skin, 'xiaohe');
+    assert.equal(loadConfig(dir).skin, 'lulu');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('设置补丁只放行可编辑字段并复用配置归一化规则', () => {
+  const patch = sanitizeConfigPatch({
+    visible: false,
+    locked: 'yes',
+    size: 999,
+    lyricDisplay: 'bubble',
+    lyricColor: '#ABC',
+    luluOutfit: 'sunny',
+    playbackControlsStyle: 'transparent',
+    version: 99,
+    position: { x: 1, y: 2 },
+    playbackControlsSize: { width: 500, height: 180 },
+    unknownField: 'x',
+  });
+  assert.deepEqual(patch, {
+    visible: false,
+    size: 360,
+    lyricDisplay: 'bubble',
+    lyricColor: '#aabbcc',
+    luluOutfit: 'sunny',
+    playbackControlsStyle: 'transparent',
+  });
+  assert.equal('version' in patch, false);
+  assert.equal('position' in patch, false);
+  assert.equal('playbackControlsSize' in patch, false);
+  assert.equal('unknownField' in patch, false);
+  assert.equal(sanitizeConfigPatch({ skin: 'not-a-skin' }).skin, undefined);
+  assert.equal(sanitizeConfigPatch({ skin: 'lulu' }).skin, 'lulu');
+  assert.equal(sanitizeConfigPatch({ skin: 'custom-abc12345' }).skin, undefined);
+  assert.equal(sanitizeConfigPatch({ skin: 'custom-abc12345' }, ['lulu', 'custom-abc12345']).skin, 'custom-abc12345');
+  assert.deepEqual(sanitizeConfigPatch(null), {});
 });

@@ -125,7 +125,6 @@ test('阶段一接线：2D 弹跳 / 尘土与 3D 步态参数贯通，版本为�
   const petCss = read('pet.css');
   const petHtml = read('pet.html');
   const lulu = read('pet3d/lulu-model.js');
-  const xiaohe = read('pet3d/xiaohe-model.js');
   const pet3d = read('pet3d/pet3d.js');
   const mod = JSON.parse(read('mod.json'));
 
@@ -138,7 +137,7 @@ test('阶段一接线：2D 弹跳 / 尘土与 3D 步态参数贯通，版本为�
   assert.ok(petCss.includes('@keyframes pet-walk-bounce-right') && petCss.includes('@keyframes roam-dust-puff'), '2D 应有弹跳与尘土动画');
   assert.ok(!petCss.includes('pet-roam-sway-right'), '3D 移动时不应再叠加 CSS 摇摆');
   assert.ok(pet3d.includes('anim.setRoam(nextState.roam)') && pet3d.includes('roam: pose && pose.roam'), 'pet3d 应转发并暴露步态调试');
-  for (const [name, src] of [['lulu', lulu], ['xiaohe', xiaohe]]) {
+  for (const [name, src] of [['lulu', lulu]]) {
     assert.ok(src.includes('roamW') && src.includes('gaitStride') && src.includes('gaitSin'), `${name} 模型应叠加交替迈步与摆臂`);
     assert.ok(src.includes('roamDir * 0.95'), `${name} 模型应向移动方向转成 3/4 侧面`);
   }
@@ -222,7 +221,6 @@ test('阶段二表现接线：2D 小跑弹跳 / 三粒尘土与 3D 步幅放大�
   const petJs = read('pet.js');
   const petCss = read('pet.css');
   const lulu = read('pet3d/lulu-model.js');
-  const xiaohe = read('pet3d/xiaohe-model.js');
   const animCore = read('pet3d/anim-core.js');
   const mod = JSON.parse(read('mod.json'));
 
@@ -234,7 +232,7 @@ test('阶段二表现接线：2D 小跑弹跳 / 三粒尘土与 3D 步幅放大�
   assert.ok(petCss.includes('.stage.is-roaming.is-jogging .pet-art'), '2D 小跑应切换到小跑动画');
   assert.ok(animCore.includes("source.mode === 'jog' || source.mode === 'run' ? 'jog' : 'walk'"), '步态核心应把 jog 作为小跑模式并兼容旧 run');
   assert.ok(animCore.includes('const ROAM_STEP_MAX_SEC = 0.28;'), '小跑允许更快步频');
-  for (const [name, src] of [['lulu', lulu], ['xiaohe', xiaohe]]) {
+  for (const [name, src] of [['lulu', lulu]]) {
     assert.ok(src.includes("roamMode === 'jog'") && src.includes('gaitBoost'), `${name} 模型应放大 3D 小跑步幅`);
     assert.ok(src.includes('const roamLean ='), `${name} 模型应加大 3D 小跑前倾角`);
     assert.ok(src.includes('roamMode,'), `${name} 模型调试信息应包含当前步态模式`);

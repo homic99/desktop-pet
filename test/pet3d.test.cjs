@@ -8,23 +8,15 @@ const path = require('node:path');
 const anim = require('../pet3d/anim-core.js');
 const root = path.resolve(__dirname, '..');
 
-test('3D 用于内置小核与噜噜，各自开关关闭或 WebGL 失败时回退', () => {
+test('3D 仅用于内置噜噜；WebGL / Three / 失败标记会阻止 3D，自定义形象始终 2D', () => {
   assert.equal(anim.shouldUse3D({ skin: 'lulu' }), true);
-  assert.equal(anim.shouldUse3D({ skin: 'lulu', lulu3d: true, hasThree: true, hasWebGL: true }), true);
-  assert.equal(anim.shouldUse3D({ skin: 'xiaohe' }), true);
-  assert.equal(anim.shouldUse3D({ skin: 'xiaohe', xiaohe3d: true, hasThree: true, hasWebGL: true }), true);
+  assert.equal(anim.shouldUse3D({ skin: 'lulu', hasThree: true, hasWebGL: true }), true);
+  assert.equal(anim.shouldUse3D({ skin: 'lulu', lulu3d: false, xiaohe3d: false }), true, '已移除的旧开关不再影响 3D 噜噜');
+  assert.equal(anim.shouldUse3D({ skin: 'xiaohe' }), false, '小核形象已移除，不应启用 3D');
   assert.equal(anim.shouldUse3D({ skin: 'custom-abc12345' }), false);
-  assert.equal(anim.shouldUse3D({ skin: 'xiaohe', xiaohe3d: false }), false);
-  assert.equal(anim.shouldUse3D({ skin: 'xiaohe', xiaohe3d: 0 }), false);
-  assert.equal(anim.shouldUse3D({ skin: 'lulu', lulu3d: false }), false);
   assert.equal(anim.shouldUse3D({ skin: 'lulu', hasThree: false }), false);
   assert.equal(anim.shouldUse3D({ skin: 'lulu', hasWebGL: false }), false);
   assert.equal(anim.shouldUse3D({ skin: 'lulu', failed: true }), false);
-  assert.equal(anim.shouldUse3D({ skin: 'xiaohe', hasThree: false }), false);
-  assert.equal(anim.shouldUse3D({ skin: 'xiaohe', hasWebGL: false }), false);
-  assert.equal(anim.shouldUse3D({ skin: 'xiaohe', failed: true }), false);
-  assert.equal(anim.shouldUse3D({ skin: 'xiaohe', lulu3d: false }), true, '关噜噜 3D 不应影响小核 3D');
-  assert.equal(anim.shouldUse3D({ skin: 'lulu', xiaohe3d: false }), true, '关小核 3D 不应影响噜噜 3D');
 });
 
 test('视线角度被限制在正负 12 度', () => {
@@ -100,9 +92,7 @@ test('睡觉时视线强度归零；reduced-motion 保持温和动态而不完�
   assert.ok(sawBlink, 'reduced-motion 下仍应保留自然眨眼');
   assert.ok(sawMicro, 'reduced-motion 下仍应产生温和小动作信号，由模型层降低幅度');
   const model = fs.readFileSync(path.join(root, 'pet3d/lulu-model.js'), 'utf8');
-  const xiaoheModel = fs.readFileSync(path.join(root, 'pet3d/xiaohe-model.js'), 'utf8');
   assert.ok(model.includes('reduced ? 0.45 : 1'), '模型层应在 reduced-motion 下使用温和动态幅度');
-  assert.ok(xiaoheModel.includes('reduced ? 0.45 : 1'), '小核模型层应在 reduced-motion 下使用温和动态幅度');
 });
 
 test('M4 节拍脉冲驱动 3D 动画核心并在 190ms 左右衰减，side 保留左右交替', () => {
@@ -127,12 +117,10 @@ test('M4 节拍脉冲驱动 3D 动画核心并在 190ms 左右衰减，side 保�
   assert.equal(core.getState().beat.side, -1);
 
   const model = fs.readFileSync(path.join(root, 'pet3d/lulu-model.js'), 'utf8');
-  const xiaoheModel = fs.readFileSync(path.join(root, 'pet3d/xiaohe-model.js'), 'utf8');
   const pet3d = fs.readFileSync(path.join(root, 'pet3d/pet3d.js'), 'utf8');
   const pet = fs.readFileSync(path.join(root, 'pet.js'), 'utf8');
   for (const token of ['beatPulse', 'beatLevel', 'beatSide']) {
     assert.ok(model.includes(token), `lulu-model.js 缺少节拍姿态项 ${token}`);
-    assert.ok(xiaoheModel.includes(token), `xiaohe-model.js 缺少节拍姿态项 ${token}`);
   }
   assert.ok(pet3d.includes('setBeat') && pet3d.includes('beat: pose'), 'pet3d.js 应提供 setBeat 并暴露调试字段');
   assert.ok(pet.includes('pushBeatTo3D') && pet.includes('petRig') && pet.includes('beatTick'), 'pet.js 应把节拍接到 3D 与 2D 渲染');
@@ -144,18 +132,26 @@ test('3D 模块与页面接入完整、保持离线与透明 WebGL 约定', () =
   const pet = fs.readFileSync(path.join(root, 'pet.js'), 'utf8');
   const pet3d = fs.readFileSync(path.join(root, 'pet3d/pet3d.js'), 'utf8');
   const model = fs.readFileSync(path.join(root, 'pet3d/lulu-model.js'), 'utf8');
-  const xiaoheModel = fs.readFileSync(path.join(root, 'pet3d/xiaohe-model.js'), 'utf8');
   const preload = fs.readFileSync(path.join(root, 'preload.cjs'), 'utf8');
   const vendor = fs.readFileSync(path.join(root, 'vendor/three.pet.min.js'), 'utf8');
 
-  for (const script of ['vendor/three.pet.min.js', 'pet3d/anim-core.js', 'pet3d/lulu-model.js', 'pet3d/xiaohe-model.js', 'pet3d/pet3d.js']) {
+  for (const script of ['vendor/three.pet.min.js', 'pet3d/anim-core.js', 'pet3d/model-common.js', 'pet3d/lulu-model.js', 'pet3d/pet3d.js']) {
     assert.ok(html.includes(`<script src="${script}"></script>`), `pet.html 应按序引入 ${script}`);
   }
   assert.ok(html.indexOf('vendor/three.pet.min.js') < html.indexOf('pet3d/anim-core.js'));
+  assert.ok(html.indexOf('pet3d/model-common.js') < html.indexOf('pet3d/lulu-model.js'));
   assert.ok(html.indexOf('pet3d/lulu-model.js') < html.indexOf('pet3d/pet3d.js'));
-  assert.ok(html.indexOf('pet3d/xiaohe-model.js') < html.indexOf('pet3d/pet3d.js'));
-  assert.ok(html.indexOf('pet3d/anim-core.js') < html.indexOf('pet3d/xiaohe-model.js'));
+  assert.ok(html.indexOf('pet3d/anim-core.js') < html.indexOf('pet3d/lulu-model.js'));
   assert.ok(html.indexOf('pet3d/pet3d.js') < html.indexOf('pet.js'));
+  assert.ok(!html.includes('xiaohe-model.js'), 'pet.html 不应再引用已删除的小核模型');
+
+  const modelCommon = require('../pet3d/model-common.js');
+  assert.equal(modelCommon.clamp01(-1), 0);
+  assert.equal(modelCommon.clamp01(2), 1);
+  assert.equal(modelCommon.smoothstep(0, 1, 0.5), 0.5);
+  assert.deepEqual(modelCommon.springStep(0, 0, 1, 10, 2, 0.1), [0.1, 1]);
+  assert.ok(model.includes('createModelKit'), '噜噜 3D 模型应复用公共工具模块');
+  assert.ok(!model.includes('function paintGeometry'), '模型文件不应再重复实现 paintGeometry');
 
   assert.ok(vendor.startsWith('var THREE='), 'Three.js 应打包为本地全局脚本');
   assert.ok(vendor.length > 300000, 'Three.js 本地包不应是占位文件');
@@ -166,16 +162,17 @@ test('3D 模块与页面接入完整、保持离线与透明 WebGL 约定', () =
   assert.ok(pet3d.includes('setClearColor(0x000000, 0)'), '清屏色应完全透明');
   assert.ok(pet3d.includes('webglcontextlost'), '应监听 WebGL 上下文丢失');
   assert.ok(pet3d.includes('Math.min(2'), '像素比应限制在 2 以内');
-  assert.ok(pet3d.includes("Pet3DXiaohe") && pet3d.includes("LIGHT_RIGS"), '渲染器应支持小核模型与独立布光');
+  assert.ok(pet3d.includes("Pet3DLulu") && pet3d.includes("LIGHT_RIG"), '渲染器应支持噜噜模型与独立布光');
   assert.ok(model.includes('shadow') && model.includes('closedEyes') && model.includes('karaoke'), '噜噜模型应包含接地阴影、闭眼与卡拉OK听歌造型');
   assert.ok(!model.includes('melonRind') && !model.includes('watermelonPos'), '噜噜模型不应再抱西瓜');
-  for (const token of ['xiaohe-stage', 'xiaohe-model', 'antenna-orb', 'atom-emblem', 'sleep-eyes', 'happy-eyes', 'headphone', 'orbitA', 'orbitB', 'noteA']) {
-    assert.ok(xiaoheModel.includes(token), `xiaohe-model.js 缺少核心部件 ${token}`);
-  }
   assert.ok(css.includes('.stage.is-3d .pet-3d') && css.includes('.stage.is-3d .pet-art'), '应只在 3D 模式显示画布并隐藏 2D 图片');
+  assert.ok(css.includes('is-3d-error') && css.includes('.pet-3d-error'), '应提供 3D 加载失败提示与重试样式');
 
-  for (const token of ['setRenderModeFallback', 'disposePet3D', 'ensurePet3D', 'applyRendererMode', 'onGaze', 'webglError', 'is-3d', '__pet3dDebug', 'xiaohe3d', 'pet3dModel', 'Pet3DXiaohe']) {
+  for (const token of ['setRenderModeFallback', 'disposePet3D', 'ensurePet3D', 'applyRendererMode', 'onGaze', 'webglError', 'is-3d', '__pet3dDebug', 'sync3DErrorUi', 'retryPet3DNow', 'pet3dError', 'uses2DArt']) {
     assert.ok(pet.includes(token), `pet.js 缺少 3D 接入点 ${token}`);
+  }
+  for (const removed of ['xiaohe3d', 'lulu3d', 'pet3dModel', 'Pet3DXiaohe']) {
+    assert.ok(!pet.includes(removed), `pet.js 不应再包含已移除的小核 / 2D 回退逻辑：${removed}`);
   }
   assert.ok(preload.includes("ipcRenderer.on('desktop-pet:gaze'"), 'preload 应提供视线推送订阅');
 });

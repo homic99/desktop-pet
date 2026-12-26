@@ -1,5 +1,5 @@
-// 桌面宠物 · 小核 / 噜噜自主行为导演（纯逻辑，浏览器经典脚本 + Node 单元测试共用）
-// 设计目标：像老式 QQ 宠物一样“有自己的小生活”，但保持各自气质（噜噜佛系松弛、小核软萌机灵）：
+// 桌面宠物 · 噜噜自主行为导演（纯逻辑，浏览器经典脚本 + Node 单元测试共用）
+// 设计目标：像老式 QQ 宠物一样“有自己的小生活”，保持噜噜佛系松弛的气质：
 // 大部分时间安静待机，每隔几秒做一段完整的连续小动作，轻量精力 / 无聊 / 心情驱动。
 // 待机和听歌时都会自己活动（听歌时动作叠在播放摇摆上），暂停睡觉和点击回应时不抢戏。
 (function attachBehaviorCore(root, factory) {
@@ -24,7 +24,6 @@
     'shy',
     'eat',
     'bath',
-    'wink',
   ]);
 
   // 动作反馈小图标：与歌词气泡分离，只做动作存在感提示，不抢歌词位置。
@@ -43,27 +42,6 @@
     shy: '…',
     eat: '🍊',
     bath: '♨',
-    wink: '😉',
-  });
-
-  // 小核专属口吻：不自称“噜”，不搬用“肚子软软的”等噜噜身体梗，换成更贴合小核（耳机 / 天线 / 电量）的短句。
-  // 台词中的 {name} 会替换为用户在「桌宠设置中心」里设置的称呼。
-  const XIAOHE_BUBBLES = Object.freeze({
-    daydream: ['小核在放空一下…', '慢慢来，不着急～', '{name}，小核陪你发会儿呆。', '脑袋转慢一点，也是在充电。', '今天也在努力陪着你呀。', '嗯……小核在听周围的安静。'],
-    lookAround: ['{name}，你在忙什么呀？', '小核看看你在干嘛～', '咦，刚才好像有动静？', '小核在找你呢，{name}。', '屏幕那边的人，是小核的{name}吗？', '左看看，右看看，你在哪呀？'],
-    earFlick: ['耳朵痒痒的～', '小核听到好听的啦！', '耳机刚才动了一下。', '嗯？有声音。'],
-    stretch: ['伸个懒腰～', '坐久啦，起来动一动吧，{name}。', '小核长长地伸一下～', '{name}，要不要一起伸个懒腰？', '嗖——手臂举高高！', '骨头都松快啦。'],
-    yawn: ['哈啊……充会儿电。', '有点困了，小核打个哈欠。', '{name}，连续用眼要记得休息哦。', '哈啊——电量慢慢补。', '小核先眯一小会儿……', '有点犯困，但还能陪你。'],
-    bellyPat: ['胸口的小徽章亮亮的。', '{name}，今天也辛苦啦。', '小核的指示灯暖暖的。', '拍拍小肚子，充充电。', '嗯，能量还剩八成～', '有{name}在，小核就很安心。'],
-    wiggle: ['心情不错～', '小核晃一晃～', '{name}，今天也要开心呀。', '跟着小核一起动一动！', '嘿嘿，有点想转圈。', '小核现在状态很好！'],
-    hop: ['嘿咻！', '电量满格！', '{name}，小核跳给你看！', '蹦一下，烦恼少一点。', '嘿！接住小核的好心情！', '小跳一下，精神满满～'],
-    sniff: ['传感器闻到橘子味了～', '要不要吃个小橘子，{name}？', '嗯？是甜丝丝的味道。', '小核的嗅探器启动了。', '橘子味的空气，真好闻。', '嘿嘿，好像有好吃的。'],
-    peek: ['小核看到你啦。', '嘿嘿，被你发现了。', '{name}，别躲啦～', '悄悄看一眼你在做什么。', '小核在这里，{name}。', '探头探头，被你看到啦。'],
-    headScratch: ['唔……这个有点难。', '小核在认真想呢，{name}。', '耳机里好像有杂音？', '嗯……让我再想想。', '有个问题绕住小核啦。', '嘿，敲敲脑袋，灵感快来。'],
-    shy: ['哎呀，被夸得有点害羞。', '小核的脸好像热热的……', '{name}，别一直盯着看啦。', '嘿嘿，暗爽中。', '小核会不好意思的。', '那个……谢谢{name}。'],
-    eat: ['啊呜～橘子好甜！', '谢谢{name}的橘子～', '甜甜的，能量加一！', '剥橘子可是小核的强项。', '好吃！小核还要一口。', '嗯～是幸福的甜味。'],
-    bath: ['洗香香～', '泡泡快把小核藏起来啦。', '冲干净灰尘，重新上线！', '水温刚刚好，{name}。', '小核要变得亮晶晶。', '呼——好舒服的泡泡浴。'],
-    wink: ['小核对你眨眨眼～', '{name}，收到小核的信号了吗？', '咔哒！小核是满电状态。'],
   });
 
   const ACTION_DEFS = Object.freeze({
@@ -181,16 +159,6 @@
       weight: () => 0,
       bubbles: [],
     },
-    // 小核专属：单眼 wink 表情动作，噜噜的动作池会跳过。
-    wink: {
-      duration: 1.9,
-      kind: 'subtle',
-      reducedOk: true,
-      bubble: false,
-      weight: () => 1.55,
-      bubbles: [],
-      models: ['xiaohe'],
-    },
   });
 
   const COOLDOWNS = Object.freeze({
@@ -208,7 +176,6 @@
     shy: 18,
     eat: 0,
     bath: 0,
-    wink: 16,
   });
 
   function clamp(value, min, max) {
@@ -253,8 +220,6 @@
       ears: { r: 0, l: 0 },
       mandarin: { rx: 0, rz: 0 },
       face: { smile: 1, mouthOpen: 0, mouthRound: 0, eyeOpen: 1, lookX: 0, lookY: 0, lid: 0 },
-      // 表情扩展通道：供小核的电子眉、wink、腮红、天线情绪灯使用；噜噜模型不读取，不影响现有表现。
-      expr: { browRaise: 0, browTilt: 0, browAsym: 0, wink: 0, blush: 0, pout: 0, antenna: 0, orbit: 0 },
     };
   }
 
@@ -286,11 +251,6 @@
       c.face.lookY = -0.26 * env;
       c.face.smile = 0.94;
       c.face.lid = 0.18 * env;
-      c.expr.browRaise = -0.12 * env;
-      c.expr.browTilt = 0.16 * env;
-      c.expr.blush = 0.14 * env;
-      c.expr.antenna = -0.4 * env;
-      c.expr.orbit = -0.45 * env;
     } else if (name === 'lookAround') {
       // 两段式：先探头看一侧并停住，再转向另一侧，最后慢慢收回。
       const left = smoothstep(0.02, 0.2, t) * (1 - smoothstep(0.36, 0.5, t));
@@ -313,11 +273,6 @@
       c.face.lookY = -0.06 * env;
       c.face.smile = 1.08;
       c.face.eyeOpen = 1 - 0.06 * env;
-      c.expr.browRaise = 0.38 * env;
-      c.expr.browTilt = 0.1 * env;
-      c.expr.blush = 0.1 * env;
-      c.expr.antenna = 0.2 * env;
-      c.expr.orbit = 0.2 * env;
     } else if (name === 'earFlick') {
       // 左右耳先后抖动，带一点身体反作用与歪头。
       const env = bell(t, 0.1, 0.74);
@@ -335,10 +290,6 @@
       c.mandarin.rz = 0.1 * env * flickR;
       c.face.eyeOpen = 1 - 0.22 * env;
       c.face.smile = 1.05;
-      c.expr.browRaise = 0.22 * env;
-      c.expr.blush = 0.08 * env;
-      c.expr.antenna = 0.4 * env;
-      c.expr.orbit = 0.4 * env;
     } else if (name === 'stretch') {
       // 预备下蹲 → 双臂举高拉长 → 停住轻颤 → 呼气回落带一次小回弹。
       const anti = Math.sin(Math.PI * clamp01(t / 0.16));
@@ -365,11 +316,6 @@
       c.face.mouthRound = 0.7 * ext;
       c.face.smile = 0.8 + 0.1 * ext;
       c.face.lid = 0.18 * ext;
-      c.expr.browRaise = 0.22 * ext;
-      c.expr.browTilt = 0.1 * ext;
-      c.expr.blush = 0.34 * ext;
-      c.expr.antenna = 0.68 * ext;
-      c.expr.orbit = 0.7 * ext;
     } else if (name === 'yawn') {
       // 眼皮慢慢耷拉 → 张嘴后仰 → 收势抖一下。
       const env = smoothstep(0.08, 0.32, t) * (1 - smoothstep(0.76, 0.96, t));
@@ -395,11 +341,6 @@
       c.face.mouthRound = 0.95;
       c.face.smile = 0.56;
       c.face.lid = 0.26 * env;
-      c.expr.browRaise = -0.16 * env;
-      c.expr.browTilt = 0.24 * env;
-      c.expr.blush = 0.1 * env;
-      c.expr.antenna = -0.82 * env;
-      c.expr.orbit = -0.75 * env;
     } else if (name === 'bellyPat') {
       // 双手贴肚皮，肚子一鼓一鼓地配合拍打，身体前后轻晃。
       const env = smoothstep(0.06, 0.24, t) * (1 - smoothstep(0.78, 0.98, t));
@@ -423,11 +364,6 @@
       c.face.eyeOpen = 1 - 0.28 * env;
       c.face.smile = 1.18;
       c.face.lid = 0.12 * env;
-      c.expr.browRaise = 0.24 * env;
-      c.expr.browTilt = 0.14 * env;
-      c.expr.blush = 0.46 * env;
-      c.expr.antenna = 0.4 * env;
-      c.expr.orbit = 0.36 * env;
     } else if (name === 'headScratch') {
       // 抬手挠耳侧，歪头困惑，挠三下带耳朵和身体跟着抖。
       const env = smoothstep(0.05, 0.24, t) * (1 - smoothstep(0.78, 0.98, t));
@@ -450,13 +386,6 @@
       c.face.lookX = -0.46 * env;
       c.face.lookY = 0.12 * env;
       c.face.smile = 0.9;
-      c.expr.browRaise = 0.2 * env;
-      c.expr.browTilt = 0.16 * env;
-      c.expr.browAsym = 0.95 * env;
-      c.expr.pout = 0.3 * env;
-      c.expr.blush = 0.12 * env;
-      c.expr.antenna = 0.18 * env;
-      c.expr.orbit = 0.48 * env;
     } else if (name === 'wiggle') {
       const env = smoothstep(0.06, 0.22, t) * (1 - smoothstep(0.78, 0.98, t));
       const w = Math.sin(t * Math.PI * 4.2);
@@ -478,10 +407,6 @@
       c.mandarin.rz = 0.24 * w * env;
       c.face.eyeOpen = 1 - 0.18 * env;
       c.face.smile = 1.18;
-      c.expr.browRaise = 0.34 * env;
-      c.expr.blush = 0.46 * env;
-      c.expr.antenna = 0.75 * env;
-      c.expr.orbit = 0.78 * env;
     } else if (name === 'hop') {
       const crouch = Math.sin(Math.PI * clamp01(t / 0.17));
       const jumpU = clamp01((t - 0.16) / 0.54);
@@ -505,10 +430,6 @@
       c.face.mouthOpen = 0.35 * jump;
       c.face.mouthRound = 0.4 * jump;
       c.face.smile = 1.2;
-      c.expr.browRaise = 0.68 * jump;
-      c.expr.blush = 0.42 * jump;
-      c.expr.antenna = 1.0 * jump;
-      c.expr.orbit = 0.95 * jump;
     } else if (name === 'sniff') {
       const env = smoothstep(0.08, 0.26, t) * (1 - smoothstep(0.76, 0.98, t));
       const sniff = Math.sin(t * Math.PI * 7) * env;
@@ -528,11 +449,6 @@
       c.face.smile = 0.94;
       c.face.lookY = -0.2 * env;
       c.face.lookX = 0.15 * env;
-      c.expr.browRaise = 0.42 * env;
-      c.expr.browTilt = 0.1 * env;
-      c.expr.blush = 0.22 * env;
-      c.expr.antenna = 0.36 * env;
-      c.expr.orbit = 0.5 * env;
     } else if (name === 'peek') {
       const env = smoothstep(0.08, 0.3, t) * (1 - smoothstep(0.78, 0.98, t));
       const dir = gx === 0 ? 0.58 : gx;
@@ -550,11 +466,6 @@
       c.face.lookY = 0.46 * gy * env;
       c.face.eyeOpen = 1 - 0.12 * env;
       c.face.smile = 1.12;
-      c.expr.browRaise = 0.4 * env;
-      c.expr.browAsym = 0.3 * env;
-      c.expr.blush = 0.24 * env;
-      c.expr.antenna = 0.36 * env;
-      c.expr.orbit = 0.4 * env;
     } else if (name === 'shy') {
       const env = smoothstep(0.08, 0.28, t) * (1 - smoothstep(0.76, 0.98, t));
       const fidget = Math.sin(t * Math.PI * 5) * 0.025 * env;
@@ -577,12 +488,6 @@
       c.face.lookY = 0.32 * env;
       c.face.smile = 0.74;
       c.face.lid = 0.16 * env;
-      c.expr.browRaise = -0.06 * env;
-      c.expr.browTilt = 0.62 * env;
-      c.expr.blush = 1.0 * env;
-      c.expr.pout = 0.62 * env;
-      c.expr.antenna = -0.25 * env;
-      c.expr.orbit = -0.25 * env;
     } else if (name === 'eat') {
       const env = smoothstep(0.04, 0.18, t) * (1 - smoothstep(0.84, 0.98, t));
       const chew = Math.sin(t * Math.PI * 11) * env;
@@ -603,11 +508,6 @@
       c.face.mouthOpen = 0.24 * env + 0.16 * env * (0.5 + 0.5 * chew);
       c.face.mouthRound = 0.34;
       c.face.smile = 0.86;
-      c.expr.browRaise = 0.2 * env;
-      c.expr.browTilt = 0.12 * env;
-      c.expr.blush = 0.5 * env;
-      c.expr.antenna = 0.42 * env;
-      c.expr.orbit = 0.42 * env;
     } else if (name === 'bath') {
       const env = smoothstep(0.06, 0.2, t) * (1 - smoothstep(0.82, 0.98, t));
       const wave = Math.sin(t * Math.PI * 8) * env;
@@ -628,32 +528,6 @@
       c.face.eyeOpen = 1 - 0.94 * env;
       c.face.smile = 1.18;
       c.face.mouthOpen = 0.15 * env;
-      c.expr.browRaise = 0.2 * env;
-      c.expr.browTilt = 0.24 * env;
-      c.expr.blush = 0.58 * env;
-      c.expr.antenna = 0.28 * env;
-      c.expr.orbit = 0.32 * env;
-    } else if (name === 'wink') {
-      const env = smoothstep(0.06, 0.22, t) * (1 - smoothstep(0.76, 0.96, t));
-      const pop = Math.sin(t * Math.PI * 3) * env;
-      c.root.rz = 0.1 * env;
-      c.root.y = 0.015 * Math.abs(pop) * 0.5;
-      c.head.rz = 0.14 * env + 0.06 * pop;
-      c.head.ry = -0.12 * env;
-      c.arms.rzR = 0.52 * env;
-      c.arms.rzL = -0.18 * env;
-      c.arms.rxR = -0.2 * env;
-      c.ears.r = -0.16 * env;
-      c.ears.l = 0.12 * env;
-      c.mandarin.rz = 0.1 * env * pop;
-      c.face.smile = 1.2;
-      c.face.mouthOpen = 0.1 * env;
-      c.face.mouthRound = 0.38;
-      c.expr.wink = env;
-      c.expr.browRaise = 0.42 * env;
-      c.expr.blush = 0.58 * env;
-      c.expr.antenna = 0.68 * env;
-      c.expr.orbit = 0.72 * env;
     }
 
     if (options.reduced === true) {
@@ -674,13 +548,6 @@
       c.face.lookX *= 0.68;
       c.face.lookY *= 0.68;
       c.face.lid *= 0.65;
-      c.expr.browRaise *= 0.72;
-      c.expr.browTilt *= 0.72;
-      c.expr.browAsym *= 0.72;
-      c.expr.blush *= 0.82;
-      c.expr.pout *= 0.72;
-      c.expr.antenna *= 0.75;
-      c.expr.orbit *= 0.6;
     }
 
     // 统一保留四位小数，便于单元测试与调试输出稳定。
@@ -697,14 +564,12 @@
     c.mandarin.rx = roundCurve(c.mandarin.rx);
     c.mandarin.rz = roundCurve(c.mandarin.rz);
     for (const key of Object.keys(c.face)) c.face[key] = roundCurve(c.face[key]);
-    for (const key of Object.keys(c.expr)) c.expr[key] = roundCurve(c.expr[key]);
     return c;
   }
 
   function createBehaviorDirector(options = {}) {
     const opts = options && typeof options === 'object' ? options : {};
     const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
-    const persona = opts.model === 'xiaohe' || opts.persona === 'xiaohe' ? 'xiaohe' : 'lulu';
     let nickname = normalizeNickname(opts.nickname);
 
     let currentTime = Number.isFinite(Number(opts.now)) ? Number(opts.now) : 0;
@@ -815,7 +680,6 @@
     function triggerAction(name, time, options = {}) {
       const def = ACTION_DEFS[name];
       if (!def) return false;
-      if (def.models && !def.models.includes(persona)) return false;
       const now = Number.isFinite(Number(time)) ? Number(time) : currentTime;
       const forced = options.forced === true;
       if (!forced) {
@@ -862,11 +726,8 @@
         lastActionEvent = pendingActionEvent;
       }
       if (!forced && def.bubble && def.bubbles && def.bubbles.length && now >= bubbleNextAt && rng() < 0.8) {
-        const bubbles = persona === 'xiaohe' && XIAOHE_BUBBLES[name]
-          ? XIAOHE_BUBBLES[name]
-          : def.bubbles;
         const text = formatBubbleText(
-          bubbles[Math.floor(clamp01(rng()) * bubbles.length) % bubbles.length],
+          def.bubbles[Math.floor(clamp01(rng()) * def.bubbles.length) % def.bubbles.length],
           nickname,
         );
         pendingEvent = {
@@ -905,7 +766,6 @@
       for (const name of ACTIONS) {
         const def = ACTION_DEFS[name];
         if (!def || def.manualOnly) continue;
-        if (def.models && !def.models.includes(persona)) continue;
         if (preferMajor && def.kind !== 'major') continue;
         if (reducedMotion && !def.reducedOk) continue;
         if (time < (cooldownUntil[name] || 0)) continue;
@@ -984,7 +844,7 @@
       let actionEvent = pendingActionEvent;
       pendingActionEvent = null;
 
-      // 只有正在播放完整自主动作时才抑制随机小动作；未开启自主行为（如小核）或暂停睡觉时，仍保留原有小动作。
+      // 只有正在播放完整自主动作时才抑制随机小动作；未开启自主行为或暂停睡觉时，仍保留原有小动作。
       suppressedMicro = Boolean(action);
 
       if (visual === 'sleep') {
@@ -1071,7 +931,6 @@
     function getState() {
       return {
         autonomy,
-        persona,
         nickname,
         reducedMotion,
         visual,
@@ -1117,7 +976,6 @@
     ACTIONS,
     ACTION_DEFS,
     ACTION_EMOTES,
-    XIAOHE_BUBBLES,
     computeActionCurves,
     createBehaviorDirector,
     formatBubbleText,

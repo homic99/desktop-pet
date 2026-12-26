@@ -265,7 +265,7 @@ body {
   will-change: transform;
 }
 
-/* ---------- 鲁鲁 3D 画布（仅内置鲁鲁 + 3D 开启时显示） ---------- */
+/* ---------- 噜噜 3D 画布（内置噜噜固定使用实时 3D） ---------- */
 
 .pet-3d {
   position: absolute;
@@ -281,6 +281,38 @@ body {
 }
 
 .stage.is-3d .pet-art {
+  display: none;
+}
+
+/* 3D 不可用时不回退 2D，只显示可点击重试的提示。 */
+.stage.is-3d-error .pet-3d,
+.stage.is-3d-error .pet-rig {
+  display: none;
+}
+
+.pet-3d-error {
+  position: absolute;
+  left: 50%;
+  bottom: 18%;
+  z-index: 6;
+  max-width: 92%;
+  padding: 5px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(15, 23, 42, 0.72);
+  color: #f8fafc;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  cursor: pointer;
+  pointer-events: auto;
+  user-select: none;
+}
+
+.pet-3d-error[hidden] {
   display: none;
 }
 
@@ -316,19 +348,6 @@ body {
   }
 }
 
-.state-play.skin-lulu .pet-art {
-  animation: pet-sway 0.78s ease-in-out infinite alternate;
-}
-
-@keyframes pet-sway {
-  0% {
-    transform: translateY(0) rotate(-2deg) scale(1.01);
-  }
-  100% {
-    transform: translateY(-3.5%) rotate(2.5deg) scale(1.03);
-  }
-}
-
 .state-sleep .pet-art {
   animation: pet-sleep 4.2s ease-in-out infinite;
   filter: saturate(0.82) brightness(0.94) drop-shadow(0 3px 4px rgba(15, 23, 42, 0.16));
@@ -343,10 +362,6 @@ body {
   50% {
     transform: translateY(1.5%) rotate(-1deg) scale(1.015, 0.975);
   }
-}
-
-.state-sleep.skin-lulu .pet-art {
-  transform-origin: 50% 98%;
 }
 
 /* 点击反馈：短促开心跳跃；睡眠/播放动画让位于 is-happy */
@@ -483,6 +498,14 @@ body {
 
 .pet-emote.show {
   animation: pet-emote-pop 1.9s ease-out both;
+}
+
+/* 3D 噜噜右手固定持黑胶唱片：动作小表情挪到左上角，避免叠在唱片与封面上。 */
+.stage.is-3d.skin-lulu .pet-emote {
+  top: 22%;
+  right: auto;
+  left: 6%;
+  transform-origin: 20% 100%;
 }
 
 @keyframes pet-emote-pop {

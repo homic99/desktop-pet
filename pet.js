@@ -2,7 +2,7 @@
   'use strict';
 
   // 桌面宠物 · 渲染层（M6 v0.7）
-  // 状态由主进程通过 preload 最小桥推送；本页负责内置（小核 / 噜噜 3D）/自定义形象渲染、状态动画、气泡（歌词与 M6 自主冒泡）、M4 节拍律动、M6 互动（摸摸头/喂橘子/泡澡）与桌面散步表现、点击反馈与拖动输入。
+  // 状态由主进程通过 preload 最小桥推送；本页负责内置 3D 噜噜 / 自定义 2D 形象渲染、状态动画、气泡（歌词与 M6 自主冒泡）、M4 节拍律动、M6 互动（摸摸头/喂橘子/泡澡）与桌面散步表现、点击反馈与拖动输入。
 
   const api = window.desktopPet;
   const stage = document.getElementById('stage');
@@ -10,31 +10,15 @@
   const petRig = document.getElementById('petRig');
   const petArt = document.getElementById('petArt');
   let canvas3d = document.getElementById('pet3d');
+  const pet3dError = document.getElementById('pet3dError');
   const roamDust = document.getElementById('roamDust');
   let roamDustTimer = null;
   const bubble = document.getElementById('bubble');
   const bubbleText = document.getElementById('bubbleText');
-  const SKIN_IDS = ['xiaohe', 'lulu'];
   const VISUAL_STATES = ['idle', 'play', 'sleep'];
   const CUSTOM_SKIN_RE = /^custom-[a-z0-9-]{3,40}$/;
   const PET3D_RETRY_WINDOW_MS = 60000;
   const PET3D_RETRY_LIMIT = 3;
-
-  // 两套内置官方皮肤：idle 待机 / play 听歌 / sleep 暂停休息 / happy 点击开心
-  const SKIN_ASSETS = {
-    xiaohe: {
-      idle: 'skins/xiaohe/idle.png',
-      play: 'skins/xiaohe/play.png',
-      sleep: 'skins/xiaohe/sleep.png',
-      happy: 'skins/xiaohe/happy.png',
-    },
-    lulu: {
-      idle: 'skins/lulu/idle.png',
-      play: 'skins/lulu/play.png',
-      sleep: 'skins/lulu/sleep.png',
-      happy: 'skins/lulu/happy.png',
-    },
-  };
 
   const state = {
     lastSkin: '',
@@ -54,8 +38,6 @@
     skinLabel: '',
     customAssetsReady: false,
     assetError: '',
-    lulu3d: true,
-    xiaohe3d: true,
     autonomy: true,
     autonomousBubble: true,
     desktopRoam: true,
@@ -66,8 +48,6 @@
     luluOutfit: 'classic',
     luluAutoOutfit: true,
     luluOutfitIntervalMin: 10,
-    weatherLink: true,
-    weather: null,
     outfitTimer: null,
     outfitNextAt: 0,
     outfitDeck: null,
@@ -94,10 +74,9 @@
     lastInteraction: null,
     sizePx: 140,
     use3d: false,
-    renderMode: '2d',
+    renderMode: '3d',
     webglError: '',
     pet3d: null,
-    pet3dModel: '',
     pet3dInitFailed: false,
     pet3dRetryTimer: null,
     pet3dFailureTimes: [],
@@ -106,6 +85,8 @@
     beat: { active: false, pulse: 0, level: 0, beats: 0, side: 1, beatAt: 0 },
     mood: null,
     moodKey: 'none',
+    playbackCover: { rev: -1, songKey: '', cover: '' },
+    playbackCoverKey: '',
     beatRaf: 0,
     beatTransform: '',
     beatAppliedAt: 0,
@@ -122,29 +103,25 @@
       : null;
   state.reducedMotion = Boolean(motionQuery && motionQuery.matches);
 
-  // 自定义形象图片地址来自主进程（用户数据目录）；内置皮肤仍使用随模组打包的相对路径。
+  // 自定义形象图片地址来自主进程（用户数据目录）；内置噜噜只使用实时 3D 渲染。
   const customAssets = new Map();
   const customRequests = new Map();
   const customErrors = new Map();
 
-  // 预加载全部状态图片，切换状态不闪烁
-  Object.values(SKIN_ASSETS).forEach((assets) => {
-    Object.values(assets).forEach((src) => {
-      const img = new Image();
-      img.src = src;
-    });
-  });
-
   // ---------- 图片与状态 ----------
 
   function normalizeSkin(skin) {
-    if (SKIN_IDS.includes(skin)) return skin;
+    if (isBuiltinSkin(skin)) return 'lulu';
     if (typeof skin === 'string' && CUSTOM_SKIN_RE.test(skin)) return skin;
-    return 'xiaohe';
+    return 'lulu';
   }
 
   function isBuiltinSkin(skin) {
-    return SKIN_IDS.includes(skin);
+    return skin === 'lulu';
+  }
+
+  function uses2DArt(skin = state.lastSkin) {
+    return !isBuiltinSkin(normalizeSkin(skin));
   }
 
   function normalizeVisual(visual) {
@@ -194,7 +171,6 @@
     const visual = state.resting ? 'sleep' : normalizeVisual(state.lastVisual);
     const skinKind = isBuiltinSkin(skin) ? skin : 'custom';
     stage.classList.remove(
-      'skin-xiaohe',
       'skin-lulu',
       'skin-custom',
       'state-idle',
@@ -225,51 +201,85 @@
   }
 
   function resolveAssetSrc(skin, assetState) {
-    if (isBuiltinSkin(skin)) {
-      const assets = SKIN_ASSETS[skin] || SKIN_ASSETS.xiaohe;
-      return assets[assetState] || assets.idle;
-    }
+    if (isBuiltinSkin(skin)) return '';
     const cached = customAssets.get(skin);
     if (cached && cached.assets) {
-      return cached.assets[assetState] || cached.assets.idle || SKIN_ASSETS.xiaohe.idle;
+      return cached.assets[assetState] || cached.assets.idle || '';
     }
-    return SKIN_ASSETS.xiaohe.idle;
+    return '';
   }
 
   function applyArt() {
     const skin = normalizeSkin(state.lastSkin);
+    if (isBuiltinSkin(skin)) {
+      if (petArt.hasAttribute('src')) petArt.removeAttribute('src');
+      petArt.dataset.skin = 'lulu';
+      petArt.dataset.state = '';
+      state.customAssetsReady = false;
+      state.assetError = '';
+      return;
+    }
     const visual = state.resting ? 'sleep' : normalizeVisual(state.lastVisual);
     const assetState = state.happy ? 'happy' : visual;
     // 移动中即使在暂停（睡眠）状态，也临时换回清醒的待机图并隐藏 Zzz；停下后再恢复睡姿。
     const displayAssetState = state.roam.active && assetState === 'sleep' ? 'idle' : assetState;
     let src = resolveAssetSrc(skin, displayAssetState);
     if (state.assetError && src === state.assetError) {
-      src = SKIN_ASSETS.xiaohe.idle;
+      const cached = customAssets.get(skin);
+      const idle = cached && cached.assets ? cached.assets.idle || '' : '';
+      src = idle && idle !== state.assetError ? idle : '';
     } else if (src !== state.assetError) {
       state.assetError = '';
     }
-    if (petArt.getAttribute('src') !== src) {
-      petArt.setAttribute('src', src);
+    if (src) {
+      if (petArt.getAttribute('src') !== src) petArt.setAttribute('src', src);
+    } else if (petArt.hasAttribute('src')) {
+      petArt.removeAttribute('src');
     }
     petArt.dataset.skin = skin;
     petArt.dataset.state = displayAssetState;
-    state.customAssetsReady = !isBuiltinSkin(skin) && customAssets.has(skin);
+    state.customAssetsReady = customAssets.has(skin);
   }
 
   petArt.addEventListener('error', () => {
     const current = petArt.getAttribute('src') || '';
-    const fallback = SKIN_ASSETS.xiaohe.idle;
-    if (!current || current === fallback) return;
+    if (!current || !CUSTOM_SKIN_RE.test(state.lastSkin)) return;
     state.assetError = current;
-    petArt.setAttribute('src', fallback);
+    const cached = customAssets.get(state.lastSkin);
+    const idle = cached && cached.assets ? cached.assets.idle || '' : '';
+    if (idle && idle !== current) {
+      petArt.setAttribute('src', idle);
+    } else {
+      petArt.removeAttribute('src');
+    }
   });
 
-  // ---------- 内置形象 3D 渲染（小核 / 噜噜）与 2D 回退 ----------
+  // ---------- 内置 3D 噜噜渲染（无 2D 回退，失败时只提示并允许重试） ----------
+
+  function sync3DErrorUi() {
+    const visible = !state.payload || state.payload.visible !== false;
+    const show = Boolean(
+      state.pet3dInitFailed &&
+        visible &&
+        isBuiltinSkin(normalizeSkin(state.lastSkin)),
+    );
+    stage.classList.toggle('is-3d-error', show);
+    if (pet3dError) {
+      pet3dError.hidden = !show;
+      pet3dError.setAttribute('aria-hidden', show ? 'false' : 'true');
+    }
+  }
+
+  function retryPet3DNow() {
+    if (!isBuiltinSkin(normalizeSkin(state.lastSkin))) return;
+    resetPet3DRecovery();
+    state.renderMode = '3d';
+    applyRendererMode();
+  }
 
   function disposePet3D() {
     const broken = state.pet3d;
     state.pet3d = null;
-    state.pet3dModel = '';
     if (broken && typeof broken.dispose === 'function') {
       try {
         broken.dispose();
@@ -316,11 +326,13 @@
     disposePet3D();
     renewPet3DCanvas();
     state.use3d = false;
-    state.renderMode = '2d';
+    state.renderMode = '3d-error';
     stage.classList.remove('is-3d');
-    stage.dataset.renderMode = '2d';
+    stage.dataset.renderMode = '3d-error';
     applyStageClasses();
     applyArt();
+    sync3DErrorUi();
+    syncRoamDust(true);
     clearPet3DRetry();
     if (options.retryable === false) return;
     const now = Date.now();
@@ -342,13 +354,8 @@
     return normalizeOutfit(state.luluOutfit);
   }
 
-  function ensurePet3D(modelId) {
-    const id = modelId === 'xiaohe' ? 'xiaohe' : 'lulu';
-    if (state.pet3d && state.pet3dModel === id) return state.pet3d;
-    if (state.pet3d) {
-      // 内置形象切换时释放旧模型实例，避免 WebGL 上下文与显存堆积。
-      disposePet3D();
-    }
+  function ensurePet3D() {
+    if (state.pet3d) return state.pet3d;
     if (state.pet3dInitFailed) return null;
     if (!window.Pet3D || typeof window.Pet3D.create !== 'function') {
       setRenderModeFallback(new Error('3D 渲染模块未加载'), { retryable: false });
@@ -356,7 +363,7 @@
     }
     try {
       const instance = window.Pet3D.create(canvas3d, {
-        model: id,
+        model: 'lulu',
         outfit: displayOutfit(),
         nickname: state.petNickname,
         autonomy: state.autonomy,
@@ -375,7 +382,9 @@
         return null;
       }
       state.pet3d = instance;
-      state.pet3dModel = id;
+      if (typeof instance.setCover === 'function') {
+        instance.setCover({ ...state.playbackCover });
+      }
       return state.pet3d;
     } catch (error) {
       setRenderModeFallback(error, { retryable: true });
@@ -383,11 +392,35 @@
     }
   }
 
+  function normalizePlaybackCover(payload) {
+    const raw = payload && typeof payload === 'object' ? payload : {};
+    const rawRev = Number(raw.rev);
+    const rev = Number.isFinite(rawRev) ? Math.max(0, Math.round(rawRev)) : 0;
+    const songKey = String(raw.songKey || '');
+    const cover = typeof raw.cover === 'string' && /^data:image\//i.test(raw.cover) ? raw.cover : '';
+    return { rev, songKey, cover };
+  }
+
+  function pushPlaybackCoverTo3D() {
+    if (!state.use3d || !state.pet3d) return;
+    if (typeof state.pet3d.setCover !== 'function') return;
+    state.pet3d.setCover({ ...state.playbackCover });
+  }
+
+  // 封面事件与启动拉取可能同时到达：按 rev + 歌名 + 长度去重，避免重复解码同一张封面。
+  function applyPlaybackCover(payload) {
+    const next = normalizePlaybackCover(payload);
+    const key = `${next.rev}|${next.songKey}|${next.cover.length}`;
+    if (key === state.playbackCoverKey) return false;
+    state.playbackCover = next;
+    state.playbackCoverKey = key;
+    pushPlaybackCoverTo3D();
+    return true;
+  }
+
   function has3DModel(skin) {
     if (!window.THREE || !window.Pet3D) return false;
-    if (skin === 'xiaohe') return Boolean(window.Pet3DXiaohe);
-    if (skin === 'lulu') return Boolean(window.Pet3DLulu);
-    return false;
+    return skin === 'lulu' && Boolean(window.Pet3DLulu);
   }
 
   function want3D() {
@@ -396,15 +429,12 @@
     if (window.Pet3DAnim && typeof window.Pet3DAnim.shouldUse3D === 'function') {
       return window.Pet3DAnim.shouldUse3D({
         skin,
-        lulu3d: state.lulu3d,
-        xiaohe3d: state.xiaohe3d,
         hasThree,
         hasWebGL: hasThree,
         failed: state.pet3dInitFailed,
       });
     }
-    const enabled = skin === 'xiaohe' ? state.xiaohe3d : skin === 'lulu' ? state.lulu3d : false;
-    return Boolean(enabled !== false && hasThree && !state.pet3dInitFailed);
+    return Boolean(skin === 'lulu' && hasThree && !state.pet3dInitFailed);
   }
 
   function roamFor3D() {
@@ -422,7 +452,7 @@
 
   // 2D 尘土：走路每步散开两粒，小跑每步三粒且更远；方向与窗口移动方向相反；3D / reduced-motion 不生成。
   function spawnRoamDust() {
-    if (!roamDust || !state.roam.active || state.use3d || state.reducedMotion) return;
+    if (!roamDust || !state.roam.active || !uses2DArt() || state.reducedMotion) return;
     const away = state.roam.direction < 0 ? 1 : -1;
     const jogging = state.roam.mode === 'jog';
     const puffs = jogging ? 3 : 2;
@@ -441,8 +471,9 @@
   }
 
   function syncRoamDust(force = false) {
-    const should = state.roam.active && !state.use3d && !state.reducedMotion;
-    const sig = `${should ? 1 : 0}|${state.roam.direction}|${state.roam.mode}|${state.roam.stepMs}|${state.use3d ? '3d' : '2d'}|${state.reducedMotion ? 'r' : 'n'}`;
+    const is2D = uses2DArt();
+    const should = state.roam.active && is2D && !state.reducedMotion;
+    const sig = `${should ? 1 : 0}|${state.roam.direction}|${state.roam.mode}|${state.roam.stepMs}|${is2D ? '2d' : '3d'}|${state.reducedMotion ? 'r' : 'n'}`;
     if (!force && sig === state.roamDustSig) return;
     state.roamDustSig = sig;
     if (roamDustTimer) {
@@ -457,11 +488,10 @@
 
   function applyRendererMode() {
     const visible = !state.payload || state.payload.visible !== false;
-    const skin = normalizeSkin(state.lastSkin);
     let active3d = want3D() && visible;
 
     if (active3d) {
-      const inst = ensurePet3D(skin);
+      const inst = ensurePet3D();
       if (!inst) active3d = false;
     }
 
@@ -469,8 +499,10 @@
       state.use3d = true;
       state.renderMode = '3d';
       state.webglError = '';
+      stage.classList.remove('is-3d-error');
       stage.classList.add('is-3d');
       stage.dataset.renderMode = '3d';
+      sync3DErrorUi();
       state.pet3d.setState({
         visual: state.resting ? 'sleep' : normalizeVisual(state.lastVisual),
         size: state.sizePx,
@@ -483,6 +515,7 @@
       state.pet3d.setGaze(state.lastGaze.x, state.lastGaze.y);
       pushBeatTo3D();
       pushMoodTo3D();
+      pushPlaybackCoverTo3D();
       state.pet3d.setActive(true);
       return;
     }
@@ -491,9 +524,18 @@
       state.pet3d.setActive(false);
     }
     state.use3d = false;
-    state.renderMode = '2d';
-    stage.classList.remove('is-3d');
-    stage.dataset.renderMode = '2d';
+    const builtin = isBuiltinSkin(normalizeSkin(state.lastSkin));
+    if (builtin && !state.pet3dInitFailed) {
+      // 窗口暂时隐藏时仍保持 3D 舞台，避免重新显示时闪出空白 2D 层。
+      state.renderMode = '3d';
+      stage.classList.add('is-3d');
+      stage.dataset.renderMode = '3d';
+    } else {
+      state.renderMode = builtin ? '3d-error' : '2d';
+      stage.classList.remove('is-3d');
+      stage.dataset.renderMode = state.renderMode;
+    }
+    sync3DErrorUi();
   }
 
   function syncReducedMotion() {
@@ -626,7 +668,7 @@
 
   function computeBeatTransform(now) {
     const { enabled, gain } = beatSettings();
-    if (!enabled || state.use3d || state.lastVisual !== 'play') return '';
+    if (!enabled || !uses2DArt() || state.lastVisual !== 'play') return '';
     const motion = state.reducedMotion ? 0.45 : 1;
     const pulse = Math.min(1, Math.max(0, state.beat.pulse * gain));
     const level = Math.min(1, Math.max(0, state.beat.level * gain));
@@ -661,7 +703,7 @@
   function beatTick(now) {
     state.beatRaf = 0;
     const { enabled } = beatSettings();
-    if (!enabled || state.use3d || state.lastVisual !== 'play') {
+    if (!enabled || !uses2DArt() || state.lastVisual !== 'play') {
       applyBeatTransform('');
       return;
     }
@@ -675,7 +717,7 @@
     const { enabled } = beatSettings();
     const want = Boolean(
       enabled &&
-        !state.use3d &&
+        uses2DArt() &&
         state.lastVisual === 'play' &&
         (state.beat.active || state.beat.pulse > 0.004 || state.beat.level > 0.008),
     );
@@ -789,12 +831,12 @@
     }
   }
 
-  // 小核 / 噜噜 3D 自主行为在待机时偶尔冒出的短句。有睡眠、休息或短时气泡时让路。
+  // 3D 噜噜自主行为在待机时偶尔冒出的短句。有睡眠、休息或短时气泡时让路。
   // 听歌时保留常驻歌词气泡，不再用自主短句覆盖，动作反馈改走头顶小表情。
   function handleAutonomousBubble(text, event) {
     const payload = state.payload || {};
     const config = payload.config || {};
-    if (config.autonomousBubble === false || !SKIN_IDS.includes(state.lastSkin)) return;
+    if (config.autonomousBubble === false || !isBuiltinSkin(state.lastSkin)) return;
     if (state.lastVisual === 'sleep' || state.resting) return;
     if (state.lastVisual === 'play') return;
     if (state.bubbleTimer) return;
@@ -821,7 +863,7 @@
   }
 
   function handleAutonomousAction(event) {
-    if (!event || !SKIN_IDS.includes(state.lastSkin)) return;
+    if (!event || !isBuiltinSkin(state.lastSkin)) return;
     if (state.lastVisual === 'sleep' || state.resting) return;
     const name = String(event.action || event.name || '');
     const duration = clampNumber(event.duration, 1.2, 6, 2.8);
@@ -854,50 +896,19 @@
     return normalizeOutfitInterval(state.luluOutfitIntervalMin) * 60 * 1000;
   }
 
-  function normalizeWeatherKind(value) {
-    if (window.LuluOutfits && typeof window.LuluOutfits.normalizeWeatherKind === 'function') {
-      return window.LuluOutfits.normalizeWeatherKind(value);
-    }
-    return ['rain', 'hot', 'cold', 'clear', 'mild'].includes(value) ? value : 'mild';
+  // 自动轮换在完整 10 套日常造型中洗牌轮换（不受天气影响）。
+  function outfitDeckSignature(current) {
+    return normalizeOutfit(current);
   }
 
-  // 天气联动开启时：雨雪=雨衣；高温=游泳；寒冷=浴帽/冬日滑雪/经典/卡拉OK；晴朗=经典/晴天出游/卡拉OK；温和或未获取=完整 10 套。
-  function allowedOutfitPool() {
-    if (!state.weatherLink) return null;
-    const weather = state.weather;
-    if (!weather || weather.ok === false) return null;
-    // 过期天气缓存（超过 30 分钟）只用于展示，不锁制造型池；否则离线时会一直停留在旧天气的造型里。
-    if (weather.stale === true) return null;
-    if (window.LuluOutfits && typeof window.LuluOutfits.weatherOutfitPool === 'function') {
-      return window.LuluOutfits.weatherOutfitPool(weather.kind);
-    }
-    return null;
-  }
-
-  function outfitPoolKey(pool) {
-    return pool && pool.length ? pool.join(',') : '*';
-  }
-
-  function outfitDeckSignature(current, pool) {
-    return `${normalizeOutfit(current)}|${outfitPoolKey(pool)}`;
-  }
-
-  function weatherDeckSignature(link, weather) {
-    if (!link) return 'off';
-    if (!weather || weather.ok === false) return 'pending';
-    const kind = normalizeWeatherKind(weather.kind);
-    return weather.stale === true ? `stale:${kind}` : `on:${kind}`;
-  }
-
-  function resetOutfitDeck(current, pool) {
-    const activePool = pool === undefined ? allowedOutfitPool() : pool;
+  function resetOutfitDeck(current) {
     if (window.LuluOutfits && typeof window.LuluOutfits.createRotationDeck === 'function') {
       state.outfitDeck = window.LuluOutfits.createRotationDeck();
-      state.outfitDeck.reset(normalizeOutfit(current), activePool || undefined);
+      state.outfitDeck.reset(normalizeOutfit(current));
     } else {
       state.outfitDeck = null;
     }
-    state.outfitDeckKey = outfitDeckSignature(current, activePool);
+    state.outfitDeckKey = outfitDeckSignature(current);
   }
 
   function scheduleNextOutfitSwitch(now = Date.now(), fullInterval = true) {
@@ -918,15 +929,9 @@
         visual: state.lastVisual,
         hidden: !visible,
         skin: state.lastSkin,
-        lulu3d: state.lulu3d,
       });
     }
-    return (
-      state.lastVisual === 'sleep' ||
-      !visible ||
-      state.lastSkin !== 'lulu' ||
-      state.lulu3d === false
-    );
+    return state.lastVisual === 'sleep' || !visible || state.lastSkin !== 'lulu';
   }
 
   function outfitTick() {
@@ -943,18 +948,16 @@
       scheduleNextOutfitSwitch(now, false);
       return;
     }
-    const pool = allowedOutfitPool();
-    const signature = outfitDeckSignature(state.luluOutfit, pool);
-    if (state.outfitDeck && state.outfitDeckKey !== signature) resetOutfitDeck(state.luluOutfit, pool);
+    const signature = outfitDeckSignature(state.luluOutfit);
+    if (state.outfitDeck && state.outfitDeckKey !== signature) resetOutfitDeck(state.luluOutfit);
     let next = '';
     if (state.outfitDeck && typeof state.outfitDeck.next === 'function') {
       next = state.outfitDeck.next(state.luluOutfit);
     } else {
-      const candidates = (pool && pool.length ? pool : OUTFIT_IDS).filter((id) => id !== state.luluOutfit);
+      const candidates = OUTFIT_IDS.filter((id) => id !== state.luluOutfit);
       next = candidates[Math.floor(Math.random() * candidates.length)] || '';
     }
     if (!next || next === state.luluOutfit) {
-      // 当前天气池里只有一套且已经是当前造型（如雨雪天雨衣），保持并照常等待下一次检查。
       scheduleNextOutfitSwitch(now, true);
       return;
     }
@@ -999,7 +1002,7 @@
     if (autoArrival) {
       // 自动轮换回来的配置：保留洗牌袋与已排好的下一次时间，同时把袋键同步到新造型，
       // 否则下一次 outfitTick 会因 outfitDeckKey 落后而误重洗牌（一轮内重复、提前回到经典）。
-      state.outfitDeckKey = outfitDeckSignature(nextOutfit, allowedOutfitPool());
+      state.outfitDeckKey = outfitDeckSignature(nextOutfit);
       state.outfitPendingAuto = '';
       state.outfitPendingAt = 0;
       state.outfitSwitching = false;
@@ -1030,22 +1033,21 @@
     }
   }
 
-  // 内置形象互动（摸摸头 / 喂个橘子 / 泡个澡），小核与噜噜各自使用贴合设定的文案。
+  // 内置形象互动（摸摸头 / 喂个橘子 / 泡个澡），使用贴合噜噜设定的文案。
   function handleInteraction(payload) {
     const kind = payload && typeof payload.kind === 'string' ? payload.kind : '';
-    if (!kind || !SKIN_IDS.includes(state.lastSkin)) return;
+    if (!kind || !isBuiltinSkin(state.lastSkin)) return;
     if (state.resting) {
       state.resting = false;
       sendCommand('set-rest', false);
       applyStageClasses();
       applyArt();
     }
-    const isXiaohe = state.lastSkin === 'xiaohe';
     state.lastInteraction = kind;
     if (kind === 'pat') {
       triggerHappy();
       spawnHearts(4);
-      showBubble(isXiaohe ? '嘿嘿，小核好舒服～' : '嘿嘿，好舒服～', 3200, 'pet');
+      showBubble('嘿嘿，好舒服～', 3200, 'pet');
       return;
     }
     if (kind === 'orange') {
@@ -1055,7 +1057,7 @@
       }
       if (!acted) triggerHappy();
       spawnHearts(2);
-      showBubble(isXiaohe ? '啊呜～橘子好甜，能量加一！' : '啊呜～橘子好甜！', 3400, 'pet');
+      showBubble('啊呜～橘子好甜！', 3400, 'pet');
       return;
     }
     if (kind === 'bath') {
@@ -1064,7 +1066,7 @@
       if (state.lastVisual === 'idle' && state.use3d && state.pet3d && typeof state.pet3d.triggerAction === 'function') {
         state.pet3d.triggerAction('bath');
       }
-      showBubble(isXiaohe ? '洗香香～灰尘都冲走啦。' : '洗香香～', 3600, 'pet');
+      showBubble('洗香香～', 3600, 'pet');
       if (state.bathTimer) clearTimeout(state.bathTimer);
       state.bathTimer = setTimeout(() => {
         state.bathTimer = null;
@@ -1084,14 +1086,6 @@
     state.clientReady = Boolean(payload.clientReady);
     state.skinsRevision = Number(payload.skinsRevision) || 0;
     state.skinLabel = String(payload.skinLabel || '');
-    const previousLulu3d = state.lulu3d;
-    const previousXiaohe3d = state.xiaohe3d;
-    state.lulu3d = !payload.config || payload.config.lulu3d !== false;
-    state.xiaohe3d = !payload.config || payload.config.xiaohe3d !== false;
-    if ((!previousLulu3d && state.lulu3d) || (!previousXiaohe3d && state.xiaohe3d)) {
-      // 用户重新打开 3D 开关时允许立即重试一次，不必重启 Folia。
-      resetPet3DRecovery();
-    }
     state.autonomy = !payload.config || payload.config.autonomousBehavior !== false;
     state.autonomousBubble = !payload.config || payload.config.autonomousBubble !== false;
     state.desktopRoam = !payload.config || payload.config.desktopRoam !== false;
@@ -1103,17 +1097,7 @@
       clampNumber(payload.config && payload.config.lyricFontSize, 8, 24, 14),
     );
     bubble.style.setProperty('--lyric-font-size', `${state.lyricFontSize}px`);
-    const previousWeatherDeckSig = weatherDeckSignature(state.weatherLink, state.weather);
-    const nextWeatherLink = !payload.config || payload.config.weatherLink !== false;
-    const nextWeather = payload.weather && typeof payload.weather === 'object' ? { ...payload.weather } : null;
-    state.weatherLink = nextWeatherLink;
-    state.weather = nextWeather;
     syncOutfitConfig(payload.config || {});
-    const nextWeatherDeckSig = weatherDeckSignature(state.weatherLink, state.weather);
-    if (previousWeatherDeckSig !== nextWeatherDeckSig) {
-      resetOutfitDeck(state.luluOutfit);
-      scheduleNextOutfitSwitch(Date.now(), true);
-    }
     ensureOutfitTimer();
     const roamPayload = payload.roam && typeof payload.roam === 'object' ? payload.roam : null;
     const roamActive = Boolean(roamPayload && roamPayload.active);
@@ -1150,9 +1134,9 @@
     if (
       state.pet3dInitFailed &&
       nextSkin !== previousSkin &&
-      (previousSkin === 'xiaohe' || previousSkin === 'lulu' || nextSkin === 'xiaohe' || nextSkin === 'lulu')
+      (previousSkin === 'lulu' || nextSkin === 'lulu')
     ) {
-      // 切换到另一个可 3D 的内置形象时，旧模型的失败标记不应封死新模型的重试机会。
+      // 从自定义 2D 切回内置 3D 噜噜时，旧失败标记不应封死重试机会。
       resetPet3DRecovery();
     }
     state.lastSkin = nextSkin;
@@ -1180,7 +1164,7 @@
     updateBubble(payload);
     if (state.resting && !wasResting) {
       showPetEmote('Z', 'rest');
-      showBubble(state.lastSkin === 'xiaohe' ? '小核先歇一会儿…' : '呼噜噜……歇一会儿。', 3200, 'pet');
+      showBubble('呼噜噜……歇一会儿。', 3200, 'pet');
     } else if (!state.resting && wasResting) {
       hideBubble();
     }
@@ -1238,15 +1222,14 @@
 
   const RANDOM_EMOTE_ACTIONS = {
     lulu: ['stretch', 'yawn', 'bellyPat', 'headScratch', 'earFlick', 'lookAround', 'wiggle', 'hop', 'sniff', 'peek', 'shy', 'daydream'],
-    xiaohe: ['stretch', 'yawn', 'bellyPat', 'headScratch', 'earFlick', 'lookAround', 'wiggle', 'hop', 'sniff', 'peek', 'shy', 'wink', 'daydream'],
   };
   const EMOTE_SYMBOLS = {
     stretch: '✨', yawn: 'Z', bellyPat: '♥', headScratch: '?', earFlick: '♪', lookAround: '👀', wiggle: '♫',
-    hop: '!', sniff: '🍊', peek: '👀', shy: '☺', wink: '😉', daydream: '☁', eat: '🍊', bath: '🫧',
+    hop: '!', sniff: '🍊', peek: '👀', shy: '☺', daydream: '☁', eat: '🍊', bath: '🫧',
   };
 
-  function triggerRandomEmoteUi(source = 'ui') {
-    if (!SKIN_IDS.includes(state.lastSkin)) {
+  function triggerRandomEmoteUi() {
+    if (!isBuiltinSkin(state.lastSkin)) {
       triggerHappy();
       return;
     }
@@ -1268,13 +1251,60 @@
     showPetEmote(EMOTE_SYMBOLS[name] || '✨', name);
     if (Math.random() < 0.6) spawnHearts(2);
     state.actionBusyUntil = Date.now() + 2600;
-    if (source === 'dblclick') sendCommand('pet-click');
+  }
+
+  const COVER_REACTIONS = {
+    dance: { actions: ['wiggle', 'hop'], symbol: '♫' },
+    heart: { actions: ['bellyPat', 'hop'], symbol: '♥' },
+    music: { actions: ['earFlick', 'wiggle'], symbol: '♪' },
+  };
+
+  // 迷你播放器双击封面彩蛋：摇摆 / 比心 / 冒音符，只做轻量动作与头顶小表情，不打断听歌。
+  function triggerCoverReactionUi(reaction) {
+    const key = reaction === 'heart' || reaction === 'music' ? reaction : 'dance';
+    const spec = COVER_REACTIONS[key];
+    if (state.resting) {
+      sendCommand('set-rest', false);
+      state.resting = false;
+      applyStageClasses();
+      applyArt();
+    }
+    let acted = false;
+    if (
+      isBuiltinSkin(state.lastSkin) &&
+      state.use3d &&
+      state.pet3d &&
+      typeof state.pet3d.triggerAction === 'function'
+    ) {
+      for (const name of spec.actions) {
+        if (state.pet3d.triggerAction(name)) {
+          acted = true;
+          break;
+        }
+      }
+    }
+    if (!acted) triggerHappy();
+    showPetEmote(spec.symbol, `cover-${key}`);
+    if (key === 'heart') spawnHearts(4);
+    else if (key === 'music') spawnHearts(1);
+    state.actionBusyUntil = Date.now() + 2600;
   }
 
   function handleEmote(payload) {
     const kind = payload && typeof payload.kind === 'string' ? payload.kind : '';
-    if (kind === 'random') triggerRandomEmoteUi(payload.source || 'menu');
+    if (kind === 'random') triggerRandomEmoteUi();
     else if (kind === 'rest') showPetEmote('Z', 'rest');
+    else if (kind === 'reaction') triggerCoverReactionUi(payload.reaction);
+  }
+
+  if (pet3dError) {
+    pet3dError.addEventListener('pointerdown', (event) => event.stopPropagation());
+    pet3dError.addEventListener('dblclick', (event) => event.stopPropagation());
+    pet3dError.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      retryPet3DNow();
+    });
   }
 
   pet.addEventListener('pointerdown', (event) => {
@@ -1335,7 +1365,6 @@
       if (now - lastClickAt > 280) {
         lastClickAt = now;
         triggerHappy();
-        sendCommand('pet-click');
       }
     }
   }
@@ -1349,7 +1378,7 @@
   pet.addEventListener('dblclick', (event) => {
     if (event.button !== 0) return;
     if (state.doubleClickAction === 'emote') {
-      triggerRandomEmoteUi('dblclick');
+      triggerRandomEmoteUi();
     } else {
       sendCommand('open-folia');
     }
@@ -1376,8 +1405,6 @@
     stageClass: stage.className,
     renderMode: state.renderMode,
     use3d: state.use3d,
-    lulu3d: state.lulu3d,
-    xiaohe3d: state.xiaohe3d,
     autonomy: state.autonomy,
     autonomousBubble: state.autonomousBubble,
     desktopRoam: state.desktopRoam,
@@ -1391,9 +1418,6 @@
     luluOutfit: state.luluOutfit,
     luluAutoOutfit: state.luluAutoOutfit,
     luluOutfitIntervalMin: state.luluOutfitIntervalMin,
-    weatherLink: state.weatherLink,
-    weather: state.weather ? { ...state.weather } : null,
-    outfitPool: allowedOutfitPool(),
     outfitDeckKey: state.outfitDeckKey,
     outfitNextAt: state.outfitNextAt,
     outfitDeckSize: state.outfitDeck && typeof state.outfitDeck.size === 'function' ? state.outfitDeck.size() : null,
@@ -1403,7 +1427,6 @@
     lyricFontSize: state.lyricFontSize,
     emoteText: document.getElementById('petEmote') ? document.getElementById('petEmote').textContent : '',
     emoteVisible: Boolean(document.getElementById('petEmote') && document.getElementById('petEmote').classList.contains('show')),
-    pet3dModel: state.pet3dModel,
     webglError: state.webglError,
     pet3dFailureCount: state.pet3dFailureTimes.length,
     pet3dRetryPending: Boolean(state.pet3dRetryTimer),
@@ -1418,11 +1441,16 @@
     bubbleKind: state.bubbleKind || bubble.getAttribute('data-kind') || '',
     bubbleVisible: state.bubbleVisible,
     snapshot: state.payload ? state.payload.snapshot : null,
-    growth: state.payload ? state.payload.growth : null,
     beat: state.payload ? state.payload.beat : null,
     beatTransform: state.beatTransform,
     beatAppliedAt: state.beatAppliedAt,
     mood: state.mood ? { ...state.mood } : null,
+    playbackCover: {
+      rev: state.playbackCover.rev,
+      songKey: state.playbackCover.songKey,
+      coverBytes: state.playbackCover.cover.length,
+      key: state.playbackCoverKey,
+    },
     moodKey: state.moodKey,
     stageMood: stage.dataset.mood || 'none',
     moodActive: stage.classList.contains('mood-active'),
@@ -1440,30 +1468,22 @@
       ...state.pet3d.getDebug(),
       renderMode: state.renderMode,
       webglError: state.webglError,
-      lulu3d: state.lulu3d,
-      xiaohe3d: state.xiaohe3d,
-      pet3dModel: state.pet3dModel,
       lastSkin: state.lastSkin,
       lastVisual: state.lastVisual,
     };
   };
 
+  window.__petCoverDebug = () => ({
+    rev: state.playbackCover.rev,
+    songKey: state.playbackCover.songKey,
+    coverBytes: state.playbackCover.cover.length,
+    key: state.playbackCoverKey,
+    use3d: state.use3d,
+  });
   window.__petOutfitDebug = () => ({
     outfit: state.luluOutfit,
     auto: state.luluAutoOutfit,
     intervalMin: state.luluOutfitIntervalMin,
-    weatherLink: state.weatherLink,
-    weather: state.weather
-      ? {
-          ok: state.weather.ok,
-          kind: state.weather.kind,
-          label: state.weather.label,
-          city: state.weather.city,
-          temperature: state.weather.temperature,
-          outfit: state.weather.outfit,
-        }
-      : null,
-    pool: allowedOutfitPool(),
     deckKey: state.outfitDeckKey,
     nextAt: state.outfitNextAt,
     deckSize: state.outfitDeck && typeof state.outfitDeck.size === 'function' ? state.outfitDeck.size() : null,
@@ -1480,6 +1500,14 @@
 
   if (api && typeof api.onState === 'function') {
     api.onState((payload) => render(payload));
+  }
+  if (api && typeof api.onCover === 'function') {
+    api.onCover((payload) => applyPlaybackCover(payload));
+  }
+  if (api && typeof api.getCover === 'function') {
+    Promise.resolve(api.getCover())
+      .then((payload) => applyPlaybackCover(payload))
+      .catch(() => {});
   }
   if (api && typeof api.onGaze === 'function') {
     api.onGaze((payload) => {

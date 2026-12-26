@@ -37,30 +37,21 @@ test('3D 初始化失败会移除监听并释放渲染器；绘制异常会停�
   assert.ok(fallbackStart >= 0 && renewAt > fallbackStart, '回退 2D 时应换新画布，避免复用已丢失的上下文');
 });
 
-test('旧天气缓存不套造型也不锁造型池；关闭联动时状态时序正确', () => {
+test('天气联动与听歌里程碑已移除，相关旧配置被安全丢弃', () => {
   const main = compact(read('main.cjs'));
   const pet = compact(read('pet.js'));
-  assert.ok(main.includes('function weatherSnapshotFresh(snapshot, now = Date.now())'), '主进程应有缓存新鲜度判断');
-  assert.ok(
-    main.includes('if (config.weatherLink && weatherSnapshot && weatherSnapshotFresh(weatherSnapshot))'),
-    '启动时只应让新鲜缓存参与换装',
-  );
-  assert.ok(
-    main.includes("if (weatherJustEnabled || weatherJustDisabled) weatherLastAppliedKind = '';"),
-    '切换天气联动时应在广播前重置 appliedKind',
-  );
-  const applyStart = main.indexOf('function applyWeatherOutfit');
-  const linkCheck = main.indexOf('if (!config.weatherLink) return false;', applyStart);
-  const appliedWrite = main.indexOf('weatherLastAppliedKind = kind;', applyStart);
-  assert.ok(applyStart >= 0 && linkCheck > applyStart && appliedWrite > linkCheck, '关闭联动时不应写入 appliedKind');
-
-  assert.ok(pet.includes('if (weather.stale === true) return null;'), '过期天气缓存不应锁制造型池');
-  assert.ok(
-    pet.includes('return weather.stale === true ? `stale:${kind}` : `on:${kind}`;'),
-    '过期与新鲜天气应产生不同的牌堆签名',
-  );
+  const config = require('../lib/config.cjs');
+  for (const token of ['weatherLink', 'weatherSnapshotFresh', 'applyWeatherOutfit', 'listeningMilestones', 'updateListeningMilestones']) {
+    assert.ok(!main.includes(token), `main.cjs 仍残留已移除能力 ${token}`);
+  }
+  for (const token of ['weatherLink', 'weatherOutfitPool', 'showMilestoneLine', 'kind === \'milestone\'']) {
+    assert.ok(!pet.includes(token), `pet.js 仍残留已移除能力 ${token}`);
+  }
+  assert.equal('weatherLink' in config.sanitizeConfig({ weatherLink: true, listeningMilestones: false }), false);
+  assert.equal('listeningMilestones' in config.sanitizeConfig({ listeningMilestones: true }), false);
+  assert.equal(require('node:fs').existsSync(require('node:path').join(__dirname, '..', 'lib', 'weather.cjs')), false);
+  assert.equal(require('node:fs').existsSync(require('node:path').join(__dirname, '..', 'lib', 'listening-milestones.cjs')), false);
 });
-
 test('日志轮转与节拍上报超时保护已接入', () => {
   const main = compact(read('main.cjs'));
   assert.ok(main.includes('const LOG_MAX_BYTES = 1024 * 1024;'), '日志应有 1MB 上限');

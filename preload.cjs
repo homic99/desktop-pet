@@ -12,6 +12,13 @@ contextBridge.exposeInMainWorld('desktopPet', {
     return () => ipcRenderer.removeListener('desktop-pet:state', listener);
   },
   getState: () => ipcRenderer.invoke('desktop-pet:get-state'),
+  getCover: () => ipcRenderer.invoke('desktop-pet:get-cover'),
+  onCover: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('desktop-pet:cover', listener);
+    return () => ipcRenderer.removeListener('desktop-pet:cover', listener);
+  },
   getSkinAssets: (skin) => ipcRenderer.invoke('desktop-pet:get-skin-assets', String(skin || '')),
   onGaze: (callback) => {
     if (typeof callback !== 'function') return () => {};

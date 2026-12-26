@@ -24,12 +24,9 @@ const EXPECTED_KEYS = [
   'playbackControlsStyle',
   'moodLink',
   'moodIntensity',
-  'xiaohe3d',
-  'lulu3d',
   'luluOutfit',
   'luluAutoOutfit',
   'luluOutfitIntervalMin',
-  'weatherLink',
   'petNickname',
   'doubleClickAction',
   'autonomousBehavior',
@@ -54,45 +51,39 @@ test('桌宠设置中心有「桌宠设置 / 形象管理 / 听歌陪伴」三�
   assert.ok(
     html.includes('id="tabBtnSettings"') && html.includes('id="tabBtnSkins"') && html.includes('id="tabBtnListening"'),
   );
-  for (const token of ['导入单图形象', 'skinList', 'editorBody', '复制为自定义']) {
+  for (const token of ['导入单图形象', 'skinList', 'editorBody', '内置 3D', '实时 3D 形象']) {
     assert.ok(html.includes(token), `形象管理标签缺少 ${token}`);
   }
   const js = read('manager.js');
-  for (const token of ['setStateImage', 'copyBuiltin', '改成按状态替换', '选择图片', '复制为自定义', 'onPayload']) {
+  for (const token of ['setStateImage', 'copyCustom', '改成按状态替换', '选择图片', 'is-builtin-3d', 'onPayload']) {
     assert.ok(js.includes(token), `形象管理逻辑缺少 ${token}`);
+  }
+  for (const removed of ['copyBuiltin', '复制为自定义']) {
+    assert.ok(!js.includes(removed), `形象管理逻辑不应再包含 ${removed}`);
   }
 });
 
-test('设置中心覆盖 Folia 设置页的全部 28 项配置，且与 client.mjs 设置清单一致', () => {
-  assert.equal(EXPECTED_KEYS.length, 28);
+test('设置中心覆盖全部 25 项配置，且为唯一设置来源', () => {
+  assert.equal(EXPECTED_KEYS.length, 25);
   const html = read('manager.html');
   const keys = [...html.matchAll(/data-setting="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(keys.slice().sort(), EXPECTED_KEYS.slice().sort(), '设置中心控件应与配置项一一对应');
   assert.equal(new Set(keys).size, keys.length, '每个设置项只能有一个 data-setting 控件');
+  assert.ok(!keys.includes('weatherLink') && !keys.includes('listeningMilestones'), '已移除的天气联动与听歌里程碑不应出现在设置中心');
 
   const client = read('client.mjs');
-  const sectionStart = client.indexOf('settingsSections.register');
-  const sectionEnd = client.indexOf('settingsAccess = section', sectionStart);
-  assert.ok(sectionStart >= 0 && sectionEnd > sectionStart);
-  const clientKeys = [...client.slice(sectionStart, sectionEnd).matchAll(/key:\s*'([^']+)'/g)].map((m) => m[1]);
-  assert.deepEqual(clientKeys.slice().sort(), EXPECTED_KEYS.slice().sort(), '设置中心与 Folia 设置页的字段应保持一致');
-
-  const patchBlock = client.match(/const PATCH_KEYS = \[([\s\S]*?)\];/);
-  assert.ok(patchBlock, 'client.mjs 应定义 PATCH_KEYS');
-  const patchKeys = [...patchBlock[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
-  assert.deepEqual(
-    patchKeys.slice().sort(),
-    EXPECTED_KEYS.slice().sort(),
-    'PATCH_KEYS 不应漏掉设置页字段，否则保存的修改会被 apply-settings 静默丢弃',
-  );
-  assert.equal(new Set(patchKeys).size, patchKeys.length, 'PATCH_KEYS 不应包含重复字段');
+  for (const removed of ['settingsSections.register', 'PATCH_KEYS', 'pet-config', 'apply-settings', 'get-config', 'settingsAccess']) {
+    assert.ok(!client.includes(removed), `client.mjs 不应残留 Folia 设置页重复同步逻辑 ${removed}`);
+  }
+  const configLib = require('../lib/config.cjs');
+  const configKeys = Object.keys(configLib.sanitizeConfig({})).filter((key) => !['version', 'position', 'playbackControlsSize'].includes(key));
+  assert.deepEqual(configKeys.slice().sort(), EXPECTED_KEYS.slice().sort(), '设置中心字段应与配置默认值一一对应');
 
   for (const token of ['lyricColor', 'type="color"', 'swatch-list', 'data-color="#fde68a"', 'transparent', 'bubble']) {
     assert.ok(html.includes(token), `设置中心缺少歌词样式 / 颜色能力 ${token}`);
   }
 });
-
-test('设置中心保存走受控 IPC，并与主进程 / Folia 设置页双向同步', () => {
+test('设置中心保存走受控 IPC，配置变化只推送给设置中心', () => {
   const main = read('main.cjs');
   for (const token of [
     "const MANAGER_TITLE = '桌宠设置中心'",
@@ -113,9 +104,10 @@ test('设置中心保存走受控 IPC，并与主进程 / Folia 设置页双向�
   assert.ok(saveStart > 0);
   const saveBlock = main.slice(saveStart, saveStart + 500);
   assert.ok(saveBlock.includes('buildSettingsPatch') && saveBlock.includes('applyPatch'), '保存设置应复用统一校验与 applyPatch');
-  const rpcStart = main.indexOf("api.rpc.handle('apply-settings'");
-  assert.ok(rpcStart > 0 && main.slice(rpcStart, rpcStart + 500).includes('buildSettingsPatch'), 'Folia 设置页与设置中心应复用同一份补丁校验');
-  assert.ok(main.includes('pushConfigToClient') && main.includes("managerWin.webContents.send('manager:payload', managerPayload())"), '配置变化应同时推送给 Folia 设置页与设置中心');
+  for (const removed of ["api.rpc.handle('apply-settings'", "api.rpc.handle('get-config'", 'pushConfigToClient', "api.rpc.send('pet-config'"]) {
+    assert.ok(!main.includes(removed), `main.cjs 不应再保留 Folia 设置页同步链路 ${removed}`);
+  }
+  assert.ok(main.includes("managerWin.webContents.send('manager:payload', managerPayload())"), '配置变化应推送给设置中心');
 
   const preload = read('manager-preload.cjs');
   assert.ok(preload.includes("invoke('manager:save-settings'"), 'preload 应暴露 saveSettings');
@@ -139,6 +131,8 @@ test('设置中心保存走受控 IPC，并与主进程 / Folia 设置页双向�
   const client = read('client.mjs');
   assert.ok(client.includes("id: 'pet-open-settings'") && client.includes('桌宠设置中心'), '命令面板应提供打开桌宠设置中心');
   assert.ok(client.includes("call('pet-command', 'manage-settings')"), '命令应调用 manage-settings');
-  assert.ok(client.includes('桌宠设置中心 → 形象管理'), 'Folia 设置页文案应指向新设置中心');
+  assert.ok(client.includes('形象管理'), '命令面板应说明设置中心包含形象管理');
   assert.ok(!client.includes('「自定义形象管理」'), '文案不应再指向旧名称');
+  const configLib = require('../lib/config.cjs');
+  assert.ok(!('weatherLink' in configLib.sanitizeConfig({})) && !('listeningMilestones' in configLib.sanitizeConfig({})));
 });

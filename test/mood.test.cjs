@@ -8,6 +8,7 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const read = (name) => fs.readFileSync(path.join(root, name), 'utf8');
 const moodLib = require('../lib/mood.cjs');
+const configLib = require('../lib/config.cjs');
 
 const HEX_RE = /^#[0-9a-f]{6}$/i;
 const profileSnapshot = (song, artist = '') => ({ state: 'playing', song, artist, lyricContext: '' });
@@ -235,10 +236,8 @@ test('主进程、渲染层、3D 与设置页完整接入阶段 2 / 3 行为', (
     'const beatSnapshot = beatEngine.snapshot(now)',
     'const result = beatEngine.push(frame, Date.now())',
     "if (config.moodLink !== previous.moodLink || config.moodIntensity !== previous.moodIntensity)",
-    "if (typeof patch.moodLink === 'boolean') safePatch.moodLink = patch.moodLink",
-    'safePatch.moodIntensity = clampSetting(',
+    'sanitizeConfigPatch',
     "case 'toggle-mood'",
-    "case 'set-mood-intensity'",
     'mood: {',
     'enabled: state.mood.enabled',
     'mood: payload.mood',
@@ -246,6 +245,10 @@ test('主进程、渲染层、3D 与设置页完整接入阶段 2 / 3 行为', (
   ]) {
     assert.ok(main.includes(token), `main.cjs 缺少氛围接线 ${token}`);
   }
+  const moodPatch = configLib.sanitizeConfigPatch({ moodLink: false, moodIntensity: 999 });
+  assert.equal(moodPatch.moodLink, false);
+  assert.equal(moodPatch.moodIntensity, 100);
+  assert.equal(configLib.sanitizeConfigPatch({ moodIntensity: 10 }).moodIntensity, 30);
   const beatHandlerStart = main.indexOf("api.rpc.handle('beat-frame'");
   assert.ok(beatHandlerStart > 0);
   const beatHandler = main.slice(beatHandlerStart, beatHandlerStart + 850);
@@ -256,8 +259,8 @@ test('主进程、渲染层、3D 与设置页完整接入阶段 2 / 3 行为', (
   );
 
   const html = read('pet.html');
-  assert.ok(html.includes('id="moodAura"') && html.includes('id="moodParticles"'));
-  const particleBlock = /<div id="moodParticles"[\s\S]*?<\/div>/.exec(html);
+  assert.ok(html.includes('class="mood-aura"') && html.includes('class="mood-particles"'));
+  const particleBlock = /<div class="mood-particles"[\s\S]*?<\/div>/.exec(html);
   assert.ok(particleBlock, '缺少氛围粒子容器');
   assert.equal((particleBlock[0].match(/<span><\/span>/g) || []).length, 6, '氛围粒子应有 6 个');
   assert.ok(html.includes('data-mood="none"'));
@@ -330,11 +333,12 @@ test('主进程、渲染层、3D 与设置页完整接入阶段 2 / 3 行为', (
   for (const key of ['moodLink', 'moodIntensity']) {
     assert.ok(manager.includes(`data-setting="${key}"`), `manager.html 缺少 ${key} 设置行`);
   }
+  assert.ok(manager.includes('只读取 Folia 播放信息与播放音频，不联网、不使用麦克风') || manager.includes('不访问麦克风'));
   const client = read('client.mjs');
-  assert.ok(client.includes("key: 'moodLink'") && client.includes("key: 'moodIntensity'"));
-  assert.ok(client.includes('不联网') || client.includes('只分析本机播放内容'));
+  assert.ok(client.includes("id: 'pet-toggle-mood'"), '命令面板应保留氛围联动开关');
+  assert.ok(!client.includes('settingsSections.register'), 'Folia 设置页不再重复注册设置');
   const manifest = JSON.parse(read('mod.json'));
   assert.ok(manifest.description.includes('歌曲氛围'));
-  assert.ok(manifest.description.includes('28 项配置') || manifest.description.includes('28 项设置'));
+  assert.ok(manifest.description.includes('25 项配置') || manifest.description.includes('25 项设置'));
   assert.ok(!manifest.description.includes('不联网不联网'));
 });

@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const zlib = require('node:zlib');
 
 const root = path.resolve(__dirname, '..');
 const skins = require('../lib/skins.cjs');
@@ -19,11 +20,62 @@ function writeFixture(dir, name, buffer) {
   return file;
 }
 
+let crcTable = null;
+function crc32(buffer) {
+  if (!crcTable) {
+    crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n += 1) {
+      let c = n;
+      for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      crcTable[n] = c >>> 0;
+    }
+  }
+  let c = 0xffffffff;
+  for (let i = 0; i < buffer.length; i += 1) c = crcTable[(c ^ buffer[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length, 0);
+  const kind = Buffer.from(type, 'ascii');
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([kind, data])), 0);
+  return Buffer.concat([length, kind, data, crc]);
+}
+
+function makePng(width = 512, height = 512, rgba = [180, 150, 120, 255]) {
+  const stride = width * 4 + 1;
+  const raw = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y += 1) {
+    const offset = y * stride;
+    raw[offset] = 0;
+    for (let x = 0; x < width; x += 1) {
+      const p = offset + 1 + x * 4;
+      raw[p] = rgba[0];
+      raw[p + 1] = rgba[1];
+      raw[p + 2] = rgba[2];
+      raw[p + 3] = rgba[3];
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', zlib.deflateSync(raw)),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
 test('导入 PNG 单图形象：保存在数据目录，模式为单图且内容保持不变', () => {
   const dataDir = tempDir();
   const fixtureDir = tempDir();
   try {
-    const source = path.join(root, 'skins', 'xiaohe', 'idle.png');
+    const source = writeFixture(fixtureDir, 'photo.png', makePng(512, 512, [190, 140, 110, 255]));
     const meta = skins.importSingleImage(dataDir, source, { name: '我的照片' });
     assert.match(meta.id, /^custom-[a-z0-9]+$/);
     assert.equal(meta.name, '我的照片');
@@ -61,7 +113,8 @@ test('支持 GIF / APNG / WebP，并拒绝扩展名与内容不一致或损坏�
       'cat.gif',
       Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64'),
     );
-    const apng = writeFixture(fixtureDir, 'anim.apng', fs.readFileSync(path.join(root, 'skins', 'xiaohe', 'idle.png')));
+    const pngBuffer = makePng(256, 256, [120, 170, 210, 255]);
+    const apng = writeFixture(fixtureDir, 'anim.apng', pngBuffer);
     const webp = writeFixture(
       fixtureDir,
       'dog.webp',
@@ -86,7 +139,7 @@ test('支持 GIF / APNG / WebP，并拒绝扩展名与内容不一致或损坏�
 
     const textFile = writeFixture(fixtureDir, 'fake.png', Buffer.from('not an image'));
     assert.throws(() => skins.importSingleImage(dataDir, textFile), /有效|不一致/);
-    const mismatch = writeFixture(fixtureDir, 'mismatch.gif', fs.readFileSync(path.join(root, 'skins', 'xiaohe', 'idle.png')));
+    const mismatch = writeFixture(fixtureDir, 'mismatch.gif', pngBuffer);
     assert.throws(() => skins.importSingleImage(dataDir, mismatch), /不一致/);
     assert.throws(
       () => skins.importSingleImage(dataDir, path.join(fixtureDir, 'missing.png')),
@@ -102,12 +155,13 @@ test('图片校验限制像素尺寸、像素总量与动图帧数，防止超�
   const dataDir = tempDir();
   const fixtureDir = tempDir();
   try {
-    const ok = skins.validateImageFile(path.join(root, 'skins', 'xiaohe', 'idle.png'));
+    const pngBuffer = makePng(512, 512, [160, 120, 90, 255]);
+    const source = writeFixture(fixtureDir, 'idle.png', pngBuffer);
+    const ok = skins.validateImageFile(source);
     assert.equal(ok.width, 512);
     assert.equal(ok.height, 512);
     assert.equal(ok.frames, 1);
 
-    const pngBuffer = fs.readFileSync(path.join(root, 'skins', 'xiaohe', 'idle.png'));
     const oversized = Buffer.from(pngBuffer);
     oversized.writeUInt32BE(skins.MAX_IMAGE_DIMENSION + 1, 16);
     const hugePng = writeFixture(fixtureDir, 'huge.png', oversized);
@@ -152,40 +206,52 @@ test('图片校验限制像素尺寸、像素总量与动图帧数，防止超�
   }
 });
 
-test('复制内置默认皮肤生成四态副本，名称自动去重且图片完整', () => {
+test('内置噜噜仅提供 3D 元数据，复制自定义形象生成独立副本且名称自动去重', () => {
   const dataDir = tempDir();
+  const fixtureDir = tempDir();
   try {
-    const first = skins.copyBuiltinSkin(dataDir, root, 'xiaohe');
-    assert.equal(first.name, '小核同学 副本');
+    assert.deepEqual(skins.BUILTIN_SKINS, [{ id: 'lulu', name: '噜噜' }]);
+    assert.equal(skins.copyBuiltinSkin, undefined, '不再提供复制内置形象');
+    const builtin = skins.getBuiltinSkin(root, 'lulu');
+    assert.equal(builtin.mode, '3d');
+    assert.deepEqual(builtin.assets, {});
+    assert.equal(skins.getBuiltinSkin(root, 'xiaohe'), null);
+
+    const source = writeFixture(fixtureDir, 'mine.png', makePng(256, 256, [210, 160, 90, 255]));
+    const single = skins.importSingleImage(dataDir, source, { name: '我的形象' });
+    skins.convertToStates(dataDir, single.id);
+
+    const first = skins.copyCustomSkin(dataDir, single.id);
+    assert.equal(first.name, '我的形象 副本');
     assert.equal(first.mode, 'states');
     assert.deepEqual(Object.keys(first.assets).sort(), ['happy', 'idle', 'play', 'sleep']);
     const dir = skins.customSkinDir(dataDir, first.id);
     for (const state of skins.STATES) {
       const dest = path.join(dir, first.assets[state]);
-      const src = path.join(root, 'skins', 'xiaohe', `${state}.png`);
-      assert.deepEqual(fs.readFileSync(dest), fs.readFileSync(src));
+      assert.deepEqual(fs.readFileSync(dest), fs.readFileSync(source));
     }
 
-    const second = skins.copyBuiltinSkin(dataDir, root, 'lulu');
-    assert.equal(second.name, '噜噜 副本');
-    const thirdCopy = skins.copyCustomSkin(dataDir, first.id);
-    assert.equal(thirdCopy.name, '小核同学 副本 副本');
-    assert.deepEqual(thirdCopy.assets, first.assets);
-    assert.equal(thirdCopy.mode, 'states');
+    const second = skins.copyCustomSkin(dataDir, single.id);
+    assert.equal(second.name, '我的形象 副本 2');
+    assert.notEqual(second.id, first.id);
 
-    const renamed = skins.renameCustomSkin(dataDir, first.id, '  我的小核  ');
-    assert.equal(renamed.name, '我的小核');
-    assert.equal(skins.getSkinName(dataDir, first.id), '我的小核');
-    assert.throws(() => skins.copyBuiltinSkin(dataDir, root, 'nope'), /内置形象/);
+    const renamed = skins.renameCustomSkin(dataDir, first.id, '  我的新名字  ');
+    assert.equal(renamed.name, '我的新名字');
+    assert.equal(skins.getSkinName(dataDir, first.id), '我的新名字');
+    assert.throws(() => skins.copyCustomSkin(dataDir, 'nope'), /找不到/);
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(fixtureDir, { recursive: true, force: true });
   }
 });
 
 test('单图转换为按状态替换，按状态设置图片、清除后回退待机并清理旧文件', () => {
   const dataDir = tempDir();
+  const fixtureDir = tempDir();
   try {
-    const single = skins.importSingleImage(dataDir, path.join(root, 'skins', 'lulu', 'idle.png'), { name: '单图' });
+    const idlePng = writeFixture(fixtureDir, 'idle.png', makePng(256, 256, [180, 140, 100, 255]));
+    const playPng = writeFixture(fixtureDir, 'play.png', makePng(256, 256, [100, 170, 200, 255]));
+    const single = skins.importSingleImage(dataDir, idlePng, { name: '单图' });
     const states = skins.convertToStates(dataDir, single.id);
     assert.equal(states.mode, 'states');
     assert.deepEqual(states.assets, {
@@ -195,12 +261,7 @@ test('单图转换为按状态替换，按状态设置图片、清除后回退�
       happy: single.assets.idle,
     });
 
-    const updated = skins.setStateAsset(
-      dataDir,
-      single.id,
-      'play',
-      path.join(root, 'skins', 'lulu', 'play.png'),
-    );
+    const updated = skins.setStateAsset(dataDir, single.id, 'play', playPng);
     assert.notEqual(updated.assets.play, updated.assets.idle);
     const dir = skins.customSkinDir(dataDir, single.id);
     assert.equal(fs.existsSync(path.join(dir, updated.assets.play)), true);
@@ -212,56 +273,63 @@ test('单图转换为按状态替换，按状态设置图片、清除后回退�
     assert.equal(fs.existsSync(path.join(dir, updated.assets.play)), false);
     assert.throws(() => skins.clearStateAsset(dataDir, single.id, 'idle'), /不能清除/);
     assert.throws(
-      () => skins.setStateAsset(dataDir, single.id, 'bad', path.join(root, 'skins', 'lulu', 'play.png')),
+      () => skins.setStateAsset(dataDir, single.id, 'bad', playPng),
       /未知的状态/,
     );
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(fixtureDir, { recursive: true, force: true });
   }
 });
 
 test('单图模式支持直接更换图片并删除旧图', () => {
   const dataDir = tempDir();
+  const fixtureDir = tempDir();
   try {
-    const created = skins.importSingleImage(dataDir, path.join(root, 'skins', 'xiaohe', 'idle.png'), { name: '换图' });
+    const firstPng = writeFixture(fixtureDir, 'first.png', makePng(200, 200, [190, 120, 120, 255]));
+    const secondPng = writeFixture(fixtureDir, 'second.png', makePng(200, 200, [120, 190, 150, 255]));
+    const created = skins.importSingleImage(dataDir, firstPng, { name: '换图' });
     const oldFile = created.assets.idle;
-    const replaced = skins.replaceSingleImage(dataDir, created.id, path.join(root, 'skins', 'lulu', 'happy.png'));
+    const replaced = skins.replaceSingleImage(dataDir, created.id, secondPng);
     assert.equal(replaced.mode, 'single');
     assert.notEqual(replaced.assets.idle, oldFile);
     const dir = skins.customSkinDir(dataDir, created.id);
     assert.equal(fs.existsSync(path.join(dir, oldFile)), false);
-    assert.deepEqual(fs.readFileSync(path.join(dir, replaced.assets.idle)), fs.readFileSync(path.join(root, 'skins', 'lulu', 'happy.png')));
+    assert.deepEqual(fs.readFileSync(path.join(dir, replaced.assets.idle)), fs.readFileSync(secondPng));
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(fixtureDir, { recursive: true, force: true });
   }
 });
 
 test('皮肤列表、循环切换、删除与损坏目录容错', () => {
   const dataDir = tempDir();
+  const fixtureDir = tempDir();
   try {
-    const custom = skins.importSingleImage(dataDir, path.join(root, 'skins', 'xiaohe', 'idle.png'), { name: '自定义' });
+    const png = writeFixture(fixtureDir, 'custom.png', makePng(256, 256, [130, 150, 210, 255]));
+    const custom = skins.importSingleImage(dataDir, png, { name: '自定义' });
     const badDir = path.join(dataDir, 'skins', 'custom-badbadbad');
     fs.mkdirSync(badDir, { recursive: true });
     fs.writeFileSync(path.join(badDir, 'skin.json'), '{broken json', 'utf8');
 
     const entries = skins.getAllSkinEntries(dataDir);
-    assert.deepEqual(entries.map((entry) => entry.id), ['xiaohe', 'lulu', custom.id]);
-    assert.equal(skins.isValidSkinId(dataDir, 'xiaohe'), true);
+    assert.deepEqual(entries.map((entry) => entry.id), ['lulu', custom.id]);
+    assert.equal(skins.isValidSkinId(dataDir, 'xiaohe'), false, '已删除的小核形象不应再有效');
     assert.equal(skins.isValidSkinId(dataDir, 'lulu'), true);
     assert.equal(skins.isValidSkinId(dataDir, custom.id), true);
     assert.equal(skins.isValidSkinId(dataDir, 'custom-badbadbad'), false);
     assert.equal(skins.isValidSkinId(dataDir, 'unknown'), false);
 
-    assert.equal(skins.cycleSkinId(dataDir, 'xiaohe'), 'lulu');
     assert.equal(skins.cycleSkinId(dataDir, 'lulu'), custom.id);
-    assert.equal(skins.cycleSkinId(dataDir, custom.id), 'xiaohe');
-    assert.equal(skins.cycleSkinId(dataDir, 'custom-badbadbad'), 'xiaohe');
+    assert.equal(skins.cycleSkinId(dataDir, custom.id), 'lulu');
+    assert.equal(skins.cycleSkinId(dataDir, 'custom-badbadbad'), 'lulu');
 
-    assert.throws(() => skins.deleteCustomSkin(dataDir, 'xiaohe'), /无效/);
+    assert.throws(() => skins.deleteCustomSkin(dataDir, 'lulu'), /无效/);
     assert.equal(skins.deleteCustomSkin(dataDir, custom.id), true);
     assert.equal(skins.listCustomSkins(dataDir).length, 0);
     assert.equal(fs.existsSync(skins.customSkinDir(dataDir, custom.id)), false);
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(fixtureDir, { recursive: true, force: true });
   }
 });

@@ -348,7 +348,7 @@ test('听歌统计存储：原子保存、损坏回退、90 天保留与非法�
 });
 
 test('主进程、设置中心、预加载、客户端与清单完整接通听歌陪伴功能', () => {
-  const main = read('main.cjs');
+  const main = [read('main.cjs'), read('main/cover-sync.cjs'), read('main/manager-ipc.cjs'), read('main/context-menu.cjs')].join('\n');
   for (const token of [
     "listeningLib = require('./lib/listening-stats.cjs')",
     "const MOD_VERSION = '0.9.10'",
@@ -360,7 +360,7 @@ test('主进程、设置中心、预加载、客户端与清单完整接通听�
     "'manager:export-listening-report'",
     'data:image/png;base64,',
     '89504e470d0a1a0a',
-    'observeListening(Date.now())',
+    'observeListening(now)',
     'flushListening();',
     "openManagerWindow('listening')",
     "case 'manage-listening'",
@@ -369,6 +369,7 @@ test('主进程、设置中心、预加载、客户端与清单完整接通听�
   ]) {
     assert.ok(main.includes(token), `main.cjs 缺少听歌陪伴接线 ${token}`);
   }
+  assert.ok(!main.includes('updateListeningMilestones'), '已移除的听歌里程碑不应再接入轮询');
   const pollStart = main.indexOf('pollTimer = setInterval');
   assert.ok(pollStart > 0 && main.slice(pollStart, pollStart + 700).includes('observeListening'), '轮询播放快照时应记录听歌统计');
 

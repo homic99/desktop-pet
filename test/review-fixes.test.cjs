@@ -19,9 +19,7 @@ function compact(text) {
 
 test('reduced-motion 下 3D 睡眠姿态仍保留静态低头角度', () => {
   const lulu = compact(read('pet3d/lulu-model.js'));
-  const xiaohe = compact(read('pet3d/xiaohe-model.js'));
   assert.match(lulu, /\(reduced \? 0 : 1\) \+ sleepW \* 0\.25;/, '噜噜睡眠低头不应被 reduced-motion 清零');
-  assert.match(xiaohe, /\(reduced \? 0 : 1\) \+ sleepW \* 0\.24;/, '小核睡眠低头不应被 reduced-motion 清零');
 });
 
 test('完整自主动作结束后不会同帧接小动作，冷却后仍会恢复小动作', () => {

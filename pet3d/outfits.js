@@ -25,18 +25,6 @@
   const DEFAULT_AUTO = true;
   const DEFAULT_INTERVAL_MIN = 10;
 
-  // 天气 → 造型池：雨雪固定雨衣；高温固定游泳大将；晴朗在经典/晴天出游/卡拉OK间轮换；
-  // 寒冷在浴帽泡澡/冬日滑雪/经典/卡拉OK间轮换；温和/多云不限制，沿用完整 10 套轮换。
-  // 每类池子的第一项是天气切换时的默认造型，保持原有默认不变。
-  const WEATHER_OUTFIT_POOLS = Object.freeze({
-    rain: Object.freeze(['raincoat']),
-    hot: Object.freeze(['swim']),
-    cold: Object.freeze(['bath', 'snow', 'classic', 'karaoke']),
-    clear: Object.freeze(['classic', 'sunny', 'karaoke']),
-    mild: Object.freeze([]),
-  });
-  const WEATHER_KINDS = Object.freeze(Object.keys(WEATHER_OUTFIT_POOLS));
-
   function normalizeOutfit(value) {
     return typeof value === 'string' && OUTFIT_IDS.includes(value) ? value : DEFAULT_OUTFIT;
   }
@@ -62,23 +50,6 @@
     return best;
   }
 
-  function normalizeWeatherKind(value) {
-    return typeof value === 'string' && WEATHER_KINDS.includes(value) ? value : 'mild';
-  }
-
-  // 返回当前天气允许的造型清单；mild/未知 返回 null 表示不限制（完整轮换）。
-  function weatherOutfitPool(kind) {
-    const key = normalizeWeatherKind(kind);
-    const pool = WEATHER_OUTFIT_POOLS[key];
-    return Array.isArray(pool) && pool.length ? pool.slice() : null;
-  }
-
-  // 天气类别变化时优先切换到的固定造型（mild 返回空字符串表示不强制换装）。
-  function preferredOutfitForWeather(kind) {
-    const pool = weatherOutfitPool(kind);
-    return pool ? pool[0] : '';
-  }
-
   function shuffle(input, rng) {
     const list = input.slice();
     const random = typeof rng === 'function' ? rng : Math.random;
@@ -91,47 +62,27 @@
     return list;
   }
 
-  // 洗牌袋：每一轮把除当前造型以外的造型都走一遍后才重洗，不会连续两次停在同一个造型。
-  // reset(current, pool) 可限定轮换范围（如雨雪天仅 raincoat）；池内仅一套且已是当前造型时 next() 返回空串。
+  // 洗牌袋：每一轮把除当前造型以外的 9 套造型都走一遍后才重洗，不会连续两次停在同一个造型。
   function createRotationDeck(rng) {
     const random = typeof rng === 'function' ? rng : Math.random;
     let deck = [];
-    let activePool = null;
-
-    function baseIds() {
-      if (activePool && activePool.length) {
-        return OUTFIT_IDS.filter((id) => activePool.includes(id));
-      }
-      return OUTFIT_IDS;
-    }
 
     function refill(current) {
-      deck = shuffle(baseIds(), random).filter((id) => id !== current);
+      deck = shuffle(OUTFIT_IDS, random).filter((id) => id !== current);
     }
 
-    function reset(current, pool) {
-      if (Array.isArray(pool)) {
-        const clean = OUTFIT_IDS.filter((id) => pool.includes(id));
-        activePool = clean.length && clean.length < OUTFIT_IDS.length ? clean : null;
-      } else {
-        activePool = null;
-      }
+    function reset(current) {
       refill(normalizeOutfit(current));
       return deck.slice();
     }
 
     function next(current) {
       const now = normalizeOutfit(current);
-      if (activePool && activePool.length === 1 && activePool[0] === now) return '';
       if (!deck.length) refill(now);
       // 手动切到某个造型后，袋中可能还留着它；清掉避免下一跳无变化。
       while (deck.length && deck[deck.length - 1] === now) deck.pop();
+      if (!deck.length) refill(now);
       if (!deck.length) {
-        if (activePool && activePool.length <= 1) return '';
-        refill(now);
-      }
-      if (!deck.length) {
-        if (activePool && activePool.length <= 1) return '';
         return OUTFIT_IDS[(OUTFIT_IDS.indexOf(now) + 1) % OUTFIT_IDS.length];
       }
       return deck.pop();
@@ -144,7 +95,7 @@
     return { reset, next, size };
   }
 
-  // 动作进行中 / 泡澡 / 拖拽 / 睡眠 / 当前不是噜噜 3D 时顺延自动换装；听歌（visual === 'play'）可以直接切。
+  // 动作进行中 / 泡澡 / 拖拽 / 睡眠 / 当前不是噜噜时顺延自动换装；听歌（visual === 'play'）可以直接切。
   function shouldDeferSwitch(state) {
     const info = state && typeof state === 'object' ? state : {};
     if (info.dragging) return true;
@@ -153,7 +104,6 @@
     if (info.visual === 'sleep') return true;
     if (info.hidden) return true;
     if (info.skin && info.skin !== 'lulu') return true;
-    if (info.lulu3d === false) return true;
     return false;
   }
 
@@ -166,14 +116,9 @@
     DEFAULT_OUTFIT,
     DEFAULT_AUTO,
     DEFAULT_INTERVAL_MIN,
-    WEATHER_OUTFIT_POOLS,
-    WEATHER_KINDS,
     normalizeOutfit,
     outfitLabel,
     normalizeAutoInterval,
-    normalizeWeatherKind,
-    weatherOutfitPool,
-    preferredOutfitForWeather,
     createRotationDeck,
     shouldDeferSwitch,
   };

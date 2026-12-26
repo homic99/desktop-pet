@@ -100,6 +100,148 @@ test('控制条固定位置会被夹取在屏幕工作区内，并避开歌词�
   );
 });
 
+test('迷你播放器默认宽度为 360，底部左边界对齐桌宠最左、右边界对齐歌词最右，无歌词时居中', () => {
+  assert.equal(layoutLib.WIDTH, 360, '无歌词时迷你播放器默认宽度应放大到 360');
+  const petBounds = { x: 800, y: 300, width: 140, height: 140 };
+  const bottomY = 300 + 140 + layoutLib.GAP;
+
+  const withoutLyric = layoutLib.positionPlaybackControls({ petBounds, area, preference: 'auto' });
+  assert.equal(withoutLyric.side, 'bottom');
+  assert.equal(withoutLyric.x, 800 + 70 - layoutLib.WIDTH / 2);
+  assert.equal(withoutLyric.width, layoutLib.WIDTH);
+  assert.equal(withoutLyric.y, bottomY);
+
+  const rightLyric = { x: 918, y: 303, width: 270, height: 58 };
+  const withRightLyric = layoutLib.positionPlaybackControls({
+    petBounds,
+    area,
+    bubbleBounds: rightLyric,
+    preference: 'auto',
+  });
+  assert.equal(withRightLyric.side, 'bottom');
+  assert.equal(withRightLyric.x, petBounds.x, '播放器左边界应与桌宠最左边对齐');
+  assert.equal(withRightLyric.x + withRightLyric.width, rightLyric.x + rightLyric.width, '播放器右边界应与歌词最右边对齐');
+  assert.equal(withRightLyric.width, rightLyric.x + rightLyric.width - petBounds.x);
+  assert.equal(withRightLyric.y, bottomY);
+  assert.equal(layoutLib.rectsOverlap(withRightLyric, rightLyric, 1), false, '右侧歌词场景不应遮挡歌词');
+
+  const leftLyric = { x: 552, y: 303, width: 270, height: 58 };
+  const withLeftLyric = layoutLib.positionPlaybackControls({
+    petBounds,
+    area,
+    bubbleBounds: leftLyric,
+    preference: 'auto',
+  });
+  assert.equal(withLeftLyric.side, 'bottom');
+  assert.equal(withLeftLyric.x, leftLyric.x, '歌词在左侧时播放器左边界应与歌词最左边对齐');
+  assert.equal(withLeftLyric.x + withLeftLyric.width, petBounds.x + petBounds.width, '歌词在左侧时播放器右边界应与桌宠最右边对齐');
+  assert.equal(withLeftLyric.width, 940 - 552);
+  assert.equal(layoutLib.rectsOverlap(withLeftLyric, leftLyric, 1), false, '左侧歌词场景不应遮挡歌词');
+
+  const topLyric = { x: 690, y: 241, width: 360, height: 55 };
+  const withTopLyric = layoutLib.positionPlaybackControls({
+    petBounds,
+    area,
+    bubbleBounds: topLyric,
+    preference: 'auto',
+  });
+  assert.equal(withTopLyric.x, withoutLyric.x, '顶部歌词本身已相对桌宠居中，播放器基准不应偏移');
+  assert.equal(withTopLyric.width, layoutLib.WIDTH);
+  assert.equal(withTopLyric.side, 'bottom');
+
+  // 联合区域仍会被屏幕工作区夹取，不会移出屏幕；工作区特别窄时宽度也会收缩到可用范围。
+  const edgePet = { x: 1600, y: 300, width: 140, height: 140 };
+  const edgeLyric = { x: 1718, y: 303, width: 270, height: 58 };
+  const clampedRight = layoutLib.positionPlaybackControls({
+    petBounds: edgePet,
+    area,
+    bubbleBounds: edgeLyric,
+    preference: 'auto',
+  });
+  assert.equal(clampedRight.width, 388);
+  assert.equal(clampedRight.x, area.width - layoutLib.EDGE_PAD - clampedRight.width);
+
+  const clampedLeft = layoutLib.positionPlaybackControls({
+    petBounds: { x: 20, y: 300, width: 140, height: 140 },
+    area,
+    bubbleBounds: { x: area.x + layoutLib.EDGE_PAD, y: 303, width: 270, height: 58 },
+    preference: 'auto',
+  });
+  assert.equal(clampedLeft.x, area.x + layoutLib.EDGE_PAD);
+  assert.equal(clampedLeft.width, 270);
+
+  const narrow = layoutLib.positionPlaybackControls({
+    petBounds: { x: 100, y: 100, width: 100, height: 100 },
+    area: { x: 0, y: 0, width: 400, height: 600 },
+    bubbleBounds: { x: 150, y: 100, width: 400, height: 50 },
+    preference: 'bottom',
+  });
+  assert.equal(narrow.width, 400 - layoutLib.EDGE_PAD * 2);
+  assert.equal(narrow.x, layoutLib.EDGE_PAD);
+});
+
+test('固定左右位置与贴底换侧保持 360 宽原规则，贴底时仍会避开歌词', () => {
+  const petBounds = { x: 800, y: 300, width: 140, height: 140 };
+  const rightLyric = { x: 918, y: 303, width: 270, height: 58 };
+  const left = layoutLib.positionPlaybackControls({
+    petBounds,
+    area,
+    bubbleBounds: rightLyric,
+    preference: 'left',
+  });
+  assert.equal(left.side, 'left');
+  assert.equal(left.x, 800 - layoutLib.GAP - layoutLib.WIDTH, '固定左侧不应被歌词联合区域带偏');
+  assert.equal(left.width, layoutLib.WIDTH);
+
+  const nearBottomPet = { x: 800, y: 870, width: 140, height: 140 };
+  const nearBottomLyric = { x: 918, y: 900, width: 270, height: 58 };
+  const avoided = layoutLib.positionPlaybackControls({
+    petBounds: nearBottomPet,
+    area,
+    bubbleBounds: nearBottomLyric,
+    preference: 'bottom',
+  });
+  assert.equal(
+    layoutLib.rectsOverlap(avoided, nearBottomLyric, 2),
+    false,
+    '底部空间不足被夹回屏幕后仍不能遮挡歌词',
+  );
+  assert.equal(avoided.side, 'left', '底部被遮挡时应换到侧边而非强行压住歌词');
+  assert.equal(avoided.width, layoutLib.WIDTH);
+  assert.ok(avoided.x >= area.x + layoutLib.EDGE_PAD && avoided.x + avoided.width <= area.x + area.width - layoutLib.EDGE_PAD);
+  assert.ok(avoided.y >= area.y + layoutLib.EDGE_PAD && avoided.y + avoided.height <= area.y + area.height - layoutLib.EDGE_PAD);
+
+  const autoSide = layoutLib.positionPlaybackControls({
+    petBounds: { x: 100, y: 870, width: 140, height: 140 },
+    area,
+    bubbleBounds: { x: 218, y: 900, width: 270, height: 58 },
+    preference: 'auto',
+  });
+  assert.equal(
+    layoutLib.rectsOverlap(autoSide, { x: 218, y: 900, width: 270, height: 58 }, 2),
+    false,
+    '自动换到侧边时仍要避开歌词',
+  );
+  assert.equal(autoSide.width, layoutLib.WIDTH);
+
+  const expanded = layoutLib.expandPlaybackControlsLayout(
+    { x: 800, y: 444, width: 388, height: layoutLib.HEIGHT },
+    { area, panelHeight: 280 },
+  );
+  assert.equal(expanded.x, 800, '歌单面板展开时保持新的左边界锚点不变');
+  assert.equal(expanded.width, 388, '歌单面板沿用与迷你播放器一致的铺满宽度');
+});
+
+test('歌词浮窗显示、隐藏、换边或销毁后会触发迷你播放器重新布局', () => {
+  const main = read('main.cjs');
+  const overlayBlock = main.slice(main.indexOf('function updateBubbleOverlay'), main.indexOf('function scheduleBubbleOverlayUpdate'));
+  const overlaySchedules = overlayBlock.match(/schedulePlaybackControlsUpdate\(\)/g) || [];
+  assert.ok(overlaySchedules.length >= 2, 'updateBubbleOverlay 的隐藏与显示分支都应触发播放器重排');
+  const bubbleWindowBlock = main.slice(main.indexOf('function createBubbleWindow'), main.indexOf('async function createWindow'));
+  const bubbleSchedules = bubbleWindowBlock.match(/schedulePlaybackControlsUpdate\(\)/g) || [];
+  assert.ok(bubbleSchedules.length >= 2, '歌词窗口销毁或渲染崩溃隐藏后应触发播放器重排');
+});
+
 test('主进程、Folia 渲染层、设置中心与悬浮控制条接线完整', () => {
   const manifest = JSON.parse(read('mod.json'));
   assert.ok(manifest.permissions.includes('playback.control'), '必须声明 playback.control 权限');
@@ -124,8 +266,6 @@ test('主进程、Folia 渲染层、设置中心与悬浮控制条接线完整',
     'coverArtService',
     'ensurePlaybackCoverForSnapshot',
     'pushPlaybackControlsCover',
-    "case 'set-playback-controls-style'",
-    'function setPlaybackControlsStyle',
     "case 'playback-previous'",
     "case 'playback-next'",
     "case 'playback-toggle'",
@@ -133,6 +273,11 @@ test('主进程、Folia 渲染层、设置中心与悬浮控制条接线完整',
   ]) {
     assert.ok(main.includes(token), `main.cjs 缺少播放控制接线 ${token}`);
   }
+  assert.equal(
+    configLib.sanitizeConfigPatch({ playbackControlsStyle: 'transparent' }).playbackControlsStyle,
+    'transparent',
+    '设置补丁应归一化迷你播放器外观样式',
+  );
   assert.ok(main.includes('config.playbackControls'), '控制条可见性应受开关与鼠标穿透影响');
   const controlsWindowBlock = main.slice(
     main.indexOf('function createPlaybackControlsWindow'),
@@ -160,14 +305,19 @@ test('主进程、Folia 渲染层、设置中心与悬浮控制条接线完整',
     "id: 'pet-playback-next'",
     "id: 'pet-playback-shuffle'",
     '当前队列无法打乱',
-    "'playbackControls'",
-    "'playbackControlsMode'",
-    "'playbackControlsPosition'",
-    "'playbackControlsStyle'",
-    "key: 'playbackControlsStyle'",
+    "id: 'pet-playback-loop'",
+    "act === 'loop-next'",
+    'playback.setLoopMode',
+    "folium.events.on('playback.loopModeChanged'",
+    "call('playback-loop-sync'",
   ]) {
     assert.ok(client.includes(token), `client.mjs 缺少播放控制接线 ${token}`);
   }
+  const managerHtml = read('manager.html');
+  for (const token of ['playbackControls', 'playbackControlsMode', 'playbackControlsPosition', 'playbackControlsStyle', '轻透玻璃', '透明']) {
+    assert.ok(managerHtml.includes(token), `manager.html 缺少播放控制设置 ${token}`);
+  }
+  assert.ok(!client.includes('settingsSections.register'), 'Folia 设置页不再重复注册播放控制设置');
 
   const html = read('controls.html');
   for (const action of ['previous', 'toggle', 'next', 'shuffle']) {
@@ -244,12 +394,13 @@ test('0.9.3 迷你播放器接入歌曲信息、进度跳转、收藏与交互�
     'playback.seek(',
     'requestId',
     'likeReady',
-    "key: 'moodLink'",
-    "key: 'moodIntensity'",
+    'loopMode',
     'pet-toggle-mood',
   ]) {
     assert.ok(client.includes(token), `client.mjs 缺少阶段 2/3 接线 ${token}`);
   }
+  const managerMood = read('manager.html');
+  assert.ok(managerMood.includes('data-setting="moodLink"') && managerMood.includes('data-setting="moodIntensity"'), '设置中心应保留歌曲氛围设置');
   const config = configLib.sanitizeConfig({});
   assert.equal(config.moodLink, true);
   assert.equal(config.moodIntensity, 65);
@@ -263,7 +414,8 @@ test('0.9.4 迷你播放器接入真实歌曲封面、缓存与三档外观', ()
   const html = read('controls.html');
   assert.ok(html.includes("img-src 'self' data:"), 'controls.html CSP 需允许 data URL 封面图');
   for (const token of ['coverImg', 'coverFallback', 'data-style="glass"', 'class="cover-img"']) {
-    assert.ok(html.includes(token), `controls.html 缺少封面 / 外观节点 ${token}`);
+    const htmlToken = token === 'coverFallback' ? 'class="cover-fallback"' : token;
+    assert.ok(html.includes(htmlToken), `controls.html 缺少封面 / 外观节点 ${token}`);
   }
 
   const css = read('controls.css');
@@ -286,7 +438,7 @@ test('0.9.4 迷你播放器接入真实歌曲封面、缓存与三档外观', ()
   const preload = read('controls-preload.cjs');
   assert.ok(preload.includes("desktop-controls:cover") && preload.includes('onCover'), 'preload 应暴露封面订阅通道');
 
-  const main = read('main.cjs');
+  const main = read('main.cjs') + '\n' + read('main/cover-sync.cjs');
   for (const token of [
     "coverLib = require('./lib/cover-art.cjs')",
     'new coverLib.CoverArtService',
@@ -301,13 +453,14 @@ test('0.9.4 迷你播放器接入真实歌曲封面、缓存与三档外观', ()
     assert.ok(main.includes(token), `main.cjs 缺少封面 / 外观接线 ${token}`);
   }
 
-  const client = read('client.mjs');
-  for (const value of ["value: 'glass'", "value: 'light'", "value: 'transparent'", '轻透玻璃']) {
-    assert.ok(client.includes(value), `client.mjs 设置页缺少 ${value}`);
+  const managerHtml = read('manager.html');
+  for (const value of ['value="glass"', 'value="light"', 'value="transparent"', '轻透玻璃']) {
+    assert.ok(managerHtml.includes(value), `manager.html 设置中心缺少 ${value}`);
   }
+  assert.ok(!read('client.mjs').includes('settingsSections.register'), 'Folia 设置页不再重复注册外观设置');
 
   const manifest = JSON.parse(read('mod.json'));
-  for (const token of ['封面', '轻透玻璃', '透明', '28 项配置']) {
+  for (const token of ['封面', '轻透玻璃', '透明', '25 项配置']) {
     assert.ok(manifest.description.includes(token) || manifest.version === token, `mod.json 缺少 ${token}`);
   }
 });
@@ -328,15 +481,15 @@ test('0.9.6 迷你播放器歌名与歌手首字预留绘制缓冲，保持单�
 test('0.9.7 歌单面板展开方向随上下可用空间自动切换，并保持控制条本体不移动', () => {
   const area0 = { x: 0, y: 0, width: 1920, height: 1040 };
 
-  const baseMid = { x: 400, y: 500, width: 300, height: 78 };
+  const baseMid = { x: 400, y: 500, width: 300, height: 90 };
   const up = layoutLib.expandPlaybackControlsLayout(baseMid, { area: area0, panelHeight: 280 });
   assert.equal(up.placement, 'up');
   assert.equal(up.panelHeight, 280);
-  assert.equal(up.height, 78 + layoutLib.PANEL_GAP + 280);
+  assert.equal(up.height, 90 + layoutLib.PANEL_GAP + 280);
   assert.equal(up.y + up.height, baseMid.y + baseMid.height, '向上展开时窗口下边与控制条下边对齐');
   assert.equal(up.width, 300);
 
-  const baseTop = { x: 400, y: 10, width: 300, height: 78 };
+  const baseTop = { x: 400, y: 10, width: 300, height: 90 };
   const down = layoutLib.expandPlaybackControlsLayout(baseTop, { area: area0, panelHeight: 280 });
   assert.equal(down.placement, 'down');
   assert.equal(down.panelHeight, 280);
@@ -345,7 +498,7 @@ test('0.9.7 歌单面板展开方向随上下可用空间自动切换，并保�
   // 上下都放不下 280 时按更宽的一侧压缩面板高度，并保证窗口不超出工作区
   const shortArea = { x: 0, y: 0, width: 1280, height: 320 };
   const compactDown = layoutLib.expandPlaybackControlsLayout(
-    { x: 100, y: 120, width: 300, height: 78 },
+    { x: 100, y: 110, width: 300, height: 90 },
     { area: shortArea, panelHeight: 280 },
   );
   assert.equal(compactDown.placement, 'down');
@@ -355,7 +508,7 @@ test('0.9.7 歌单面板展开方向随上下可用空间自动切换，并保�
 
   // 极端矮屏也遵守面板最小高度 96
   const tiny = layoutLib.expandPlaybackControlsLayout(
-    { x: 100, y: 20, width: 300, height: 78 },
+    { x: 100, y: 20, width: 300, height: 90 },
     { area: { x: 0, y: 0, width: 1280, height: 120 }, panelHeight: 280 },
   );
   assert.ok(tiny.panelHeight >= 96);

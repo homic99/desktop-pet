@@ -25,6 +25,7 @@
           </div>
         </div>
         <div class="top-actions">
+          <button id="resetSettingsBtn" type="button" class="btn btn-ghost" title="恢复默认设置（保留当前形象与窗口位置，同时重置迷你播放器自定义尺寸）">恢复默认</button>
           <button id="openFolderBtn" type="button" class="btn btn-ghost">打开形象文件夹</button>
           <button id="closeBtn" type="button" class="btn btn-ghost">关闭</button>
         </div>
@@ -77,7 +78,7 @@
         <div class="settings-head">
           <div>
             <h2>桌宠设置</h2>
-            <p>这里与 Folia 设置 → 模组 → 桌面宠物保持同步：在任一处修改，另一处和桌宠都会立即更新。</p>
+            <p>所有设置统一收口在这里，修改后桌宠与迷你播放器会立即同步；右键菜单只保留高频快捷动作。</p>
           </div>
           <span id="settingsSaveState" class="save-state" aria-live="polite">已同步</span>
         </div>
@@ -230,7 +231,7 @@
               <div class="setting-row">
                 <div class="setting-copy">
                   <div class="setting-title">悬浮迷你播放器</div>
-                  <p class="setting-desc">在桌宠脚边或侧下方显示歌曲封面、歌名、歌手、歌曲氛围标签、可拖动进度条、收藏与上一曲 / 播放暂停 / 下一曲 / 打乱按钮；点击封面回到 Folia，开启鼠标穿透时自动隐藏。</p>
+                  <p class="setting-desc">在桌宠脚边或侧下方显示歌曲封面、歌名、歌手、歌曲氛围标签、可拖动进度条、收藏、上一曲 / 播放暂停 / 下一曲 / 打乱 / 播放模式（顺序播放、列表循环、单曲循环）按钮；Folia 全屏时自动隐藏，退出全屏后恢复显示。点击封面回到 Folia，开启鼠标穿透时自动隐藏。拖动迷你播放器任意边缘或右下角可自由拉伸窗口（拉高时节拍小柱变长、拉宽时自动加密），双击右下角或右键菜单可恢复默认尺寸。</p>
                 </div>
                 <div class="setting-control">
                   <label class="switch">
@@ -242,7 +243,7 @@
               <div class="setting-row">
                 <div class="setting-copy">
                   <div class="setting-title">控制条显示时机</div>
-                  <p class="setting-desc">自动会在鼠标悬停时显示，并在播放开始或切歌时短暂露出；仅悬停只在鼠标靠近时出现；始终显示则桌宠可见时常驻。</p>
+                  <p class="setting-desc">自动会在鼠标悬停时显示，并在播放开始或切歌时短暂露出；仅悬停只在鼠标靠近时出现；始终显示则桌宠可见时常驻。迷你播放器爱心旁的图钉按钮也可一键切换常显（始终显示）与自动隐藏。</p>
                 </div>
                 <div class="setting-control">
                   <select class="select-input" data-setting="playbackControlsMode" aria-label="控制条显示时机">
@@ -300,7 +301,7 @@
                   <input type="number" class="number-input" data-setting="moodIntensity" min="30" max="100" step="5" inputmode="numeric" aria-label="歌曲氛围强度" />
                 </div>
               </div>
-            </section>
+              </section>
 
             <section class="settings-card" aria-labelledby="groupOutfits">
               <div class="group-head">
@@ -309,32 +310,8 @@
               </div>
               <div class="setting-row">
                 <div class="setting-copy">
-                  <div class="setting-title">小核 3D 形象</div>
-                  <p class="setting-desc">使用原创 Q 版 3D 小核；关闭后改用 2D 图片。</p>
-                </div>
-                <div class="setting-control">
-                  <label class="switch">
-                    <input type="checkbox" data-setting="xiaohe3d" aria-label="小核 3D 形象" />
-                    <span class="switch-track" aria-hidden="true"></span>
-                  </label>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-copy">
-                  <div class="setting-title">噜噜 3D 形象</div>
-                  <p class="setting-desc">使用 3D 噜噜；关闭后改用 2D 图片。</p>
-                </div>
-                <div class="setting-control">
-                  <label class="switch">
-                    <input type="checkbox" data-setting="lulu3d" aria-label="噜噜 3D 形象" />
-                    <span class="switch-track" aria-hidden="true"></span>
-                  </label>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-copy">
                   <div class="setting-title">噜噜造型换装</div>
-                  <p class="setting-desc">10 套造型可随时手动切换；也会受自动轮换与天气联动影响。</p>
+                  <p class="setting-desc">10 套造型可随时手动切换，也可按下方间隔自动洗牌轮换。</p>
                 </div>
                 <div class="setting-control">
                   <select class="select-input" data-setting="luluOutfit" aria-label="噜噜造型换装">
@@ -378,19 +355,7 @@
                   </select>
                 </div>
               </div>
-              <div class="setting-row">
-                <div class="setting-copy">
-                  <div class="setting-title">天气联动换装</div>
-                  <p class="setting-desc">按所在城市的当前天气自动选造型（雨雪→雨衣、高温→游泳、晴朗→经典/晴天出游/卡拉OK、寒冷→泡澡/冬日滑雪/经典/卡拉OK）；关闭后停止天气定位与天气请求（歌曲封面和歌单仍会按需联网）。</p>
-                </div>
-                <div class="setting-control">
-                  <label class="switch">
-                    <input type="checkbox" data-setting="weatherLink" aria-label="天气联动换装" />
-                    <span class="switch-track" aria-hidden="true"></span>
-                  </label>
-                </div>
-              </div>
-            </section>
+              </section>
 
             <section class="settings-card" aria-labelledby="groupBehavior">
               <div class="group-head">
@@ -421,7 +386,7 @@
               <div class="setting-row">
                 <div class="setting-copy">
                   <div class="setting-title">桌宠自主行为</div>
-                  <p class="setting-desc">待机和听歌时都会张望、伸懒腰、打哈欠、挠头、小跳等；听歌时保留摇摆并叠加小动作。</p>
+                  <p class="setting-desc">噜噜在待机和听歌时都会张望、伸懒腰、打哈欠、挠头、小跳等；听歌时保留摇摆并叠加小动作。</p>
                 </div>
                 <div class="setting-control">
                   <label class="switch">
@@ -502,7 +467,7 @@
             <div id="skinList" class="skin-list" role="list"></div>
 
             <div class="sidebar-foot">
-              <p>内置形象可直接使用；点「复制为自定义」后可以单独替换四个状态的图片。</p>
+              <p>内置噜噜为实时 3D 形象，可直接使用；自定义形象支持单图导入、四态图片替换、改名、复制与删除。</p>
             </div>
           </aside>
 
@@ -517,6 +482,10 @@
               <div class="editor-top">
                 <div class="preview-shell checker">
                   <img id="previewArt" alt="形象预览" draggable="false" />
+                  <div class="preview-placeholder" aria-hidden="true">
+                    <span class="preview-3d-mark">3D</span>
+                    <span>实时 3D 形象</span>
+                  </div>
                   <span id="activeRibbon" class="active-ribbon" hidden>使用中</span>
                 </div>
                 <div class="editor-main">
@@ -535,14 +504,14 @@
                     </div>
                   </div>
                   <div class="badges">
-                    <span id="builtinBadge" class="badge badge-blue">内置默认</span>
+                    <span id="builtinBadge" class="badge badge-blue">内置 3D</span>
                     <span id="modeBadge" class="badge">按状态替换</span>
                     <span id="customIdBadge" class="badge badge-muted"></span>
                   </div>
                   <p id="editorDesc" class="editor-desc"></p>
                   <div class="editor-actions">
                     <button id="activateBtn" type="button" class="btn btn-primary">设为当前形象</button>
-                    <button id="copyBtn" type="button" class="btn btn-secondary">复制为自定义</button>
+                    <button id="copyBtn" type="button" class="btn btn-secondary">复制</button>
                     <button id="deleteBtn" type="button" class="btn btn-danger" hidden>删除</button>
                     <span id="deleteHint" class="delete-hint"></span>
                   </div>
@@ -550,7 +519,7 @@
               </div>
 
               <div id="builtinNotice" class="notice" hidden>
-                内置形象不能直接改图。点「复制为自定义」会复制四张状态图片，然后就可以分别替换待机、听歌、休息、开心。
+                内置噜噜是实时 3D 形象，不提供 2D 图片，也不支持复制或改图。自定义形象可导入单图、替换四态图片、改名、复制或删除。
               </div>
 
               <div id="editorBody" class="editor-body"></div>
