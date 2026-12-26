@@ -937,8 +937,14 @@ module.exports = function activate(api) {
       }
     }
 
-    scheduleBubbleOverlayUpdate();
-    schedulePlaybackControlsUpdate();
+    if (config.size !== previous.size) {
+      // 尺寸变化后立刻重排歌词浮窗与迷你播放器，避免 16ms 防抖窗口内出现歌词空白或错位。
+      updateBubbleOverlay(true);
+      updatePlaybackControlsLayout(true);
+    } else {
+      scheduleBubbleOverlayUpdate();
+      schedulePlaybackControlsUpdate();
+    }
     syncPlaybackControls({ force: true });
     broadcast(true);
     // 设置修改后立即落盘，避免仅靠 roam / ready-to-show 等事件顺带保存导致重启后回退。
@@ -2033,6 +2039,19 @@ module.exports = function activate(api) {
     } catch (error) {
       api.log.warn('设置播放控制条位置失败', error);
     }
+    // 迷你播放器可能因屏幕边缘夹取与歌词浮窗重叠；重排后把歌词窗重新抬回最上层。
+    if (
+      config.alwaysOnTop &&
+      bubbleWin &&
+      !bubbleWin.isDestroyed() &&
+      bubbleWin.isVisible()
+    ) {
+      try {
+        bubbleWin.moveTop();
+      } catch {
+        // 忽略置顶失败
+      }
+    }
     if (placementChanged) pushPlaybackPlaylistPanel();
   }
 
@@ -3089,6 +3108,14 @@ module.exports = function activate(api) {
     const wasVisible = bubbleWin.isVisible();
     const visibilityChanged = bubbleOverlayReady && !wasVisible;
     if (bubbleOverlayReady && !bubbleWin.isVisible()) bubbleWin.showInactive();
+    // 透明置顶歌词窗移动/改尺寸后重新抬到顶层，避免被桌宠或迷你播放器压住。
+    if (boundsChanged && bubbleWin.isVisible() && config.alwaysOnTop) {
+      try {
+        bubbleWin.moveTop();
+      } catch {
+        // 忽略置顶失败
+      }
+    }
     // 歌词显示、隐藏、换边或改尺寸后，迷你播放器按最新联合区域重新居中。
     if (visibilityChanged || (boundsChanged && bubbleWin.isVisible())) {
       schedulePlaybackControlsUpdate();
@@ -3273,6 +3300,12 @@ module.exports = function activate(api) {
     });
 
     win.on('move', () => {
+      if (disposed) return;
+      scheduleBubbleOverlayUpdate();
+      schedulePlaybackControlsUpdate();
+    });
+
+    win.on('resize', () => {
       if (disposed) return;
       scheduleBubbleOverlayUpdate();
       schedulePlaybackControlsUpdate();

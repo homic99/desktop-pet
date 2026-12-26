@@ -1161,12 +1161,19 @@
     syncRoamDust();
     pushBeatTo3D();
     syncBeatLoop();
+    // 退出休息态时先清掉休息提示（及其计时器），再按最新播放状态恢复歌词，
+    // 避免尺寸变化顺带退出休息时把正在显示的歌词清空。
+    if (wasResting && !state.resting) {
+      if (state.bubbleTimer) {
+        clearTimeout(state.bubbleTimer);
+        state.bubbleTimer = null;
+      }
+      hideBubble();
+    }
     updateBubble(payload);
     if (state.resting && !wasResting) {
       showPetEmote('Z', 'rest');
       showBubble('呼噜噜……歇一会儿。', 3200, 'pet');
-    } else if (!state.resting && wasResting) {
-      hideBubble();
     }
   }
 
@@ -1532,6 +1539,13 @@
     api.onRestEnd(() => {
       if (!state.resting) return;
       state.resting = false;
+      // 退出休息态时立即清掉休息提示，并按当前播放快照恢复歌词，避免等待 3.2s 定时器或下一句歌词。
+      if (state.bubbleTimer) {
+        clearTimeout(state.bubbleTimer);
+        state.bubbleTimer = null;
+      }
+      hideBubble();
+      if (state.payload) updateBubble(state.payload);
       applyStageClasses();
       applyArt();
       applyRendererMode();

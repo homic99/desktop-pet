@@ -95,7 +95,7 @@ node --check lyric.js
 node --test test/*.test.cjs
 ```
 
-当前测试基线：**196 项全部通过**（`node --test test/*.test.cjs`，约 2 秒）。
+当前测试基线：**199 项全部通过**（`node --test test/*.test.cjs`，约 2 秒）。
 
 已验证环境：Windows 11 + Folia 0.8.4（发布验证版）与 Folia 0.8.2（历史验证版），Node 22.23.2。
 
