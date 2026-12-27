@@ -106,6 +106,10 @@ node --test test/*.test.cjs
 
 发布压缩包（`desktop-pet-v0.9.10.zip`）内只包含运行时文件、Three.js 及其许可证、预览图与说明文档；不包含 `test/`、`tools/`、`_research/`、`.git/`、`*.zip` 等开发文件。详见 [MARKET.md](MARKET.md)。
 
+## 双机同步与本地部署
+
+用 Git 仓库作为唯一代码源，另一台电脑拉取后执行 `pwsh -File tools/deploy-local.ps1` 即可镜像部署运行时文件；工作流与注意事项见 [SYNC.md](SYNC.md)。
+
 ## 目录结构
 
 ```text
