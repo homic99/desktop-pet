@@ -339,6 +339,6 @@ test('主进程、渲染层、3D 与设置页完整接入阶段 2 / 3 行为', (
   assert.ok(!client.includes('settingsSections.register'), 'Folia 设置页不再重复注册设置');
   const manifest = JSON.parse(read('mod.json'));
   assert.ok(manifest.description.includes('歌曲氛围'));
-  assert.ok(manifest.description.includes('25 项配置') || manifest.description.includes('25 项设置'));
+  assert.ok(manifest.description.includes('27 项配置') || manifest.description.includes('27 项设置'));
   assert.ok(!manifest.description.includes('不联网不联网'));
 });

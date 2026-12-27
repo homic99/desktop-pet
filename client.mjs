@@ -41,6 +41,76 @@ export default async function activate(folium) {
     }
   };
 
+  // 0.9.10：迷你播放器音量与播放队列共用读取 / 归一化逻辑。
+  function readVolumeState(playback = folium.playback) {
+    if (!playback || typeof playback.getVolume !== 'function') return null;
+    try {
+      const raw = playback.getVolume();
+      if (!raw || typeof raw !== 'object') return null;
+      const volume = Number(raw.volume);
+      if (!Number.isFinite(volume)) return null;
+      return { volume: Math.min(1, Math.max(0, volume)), muted: raw.muted === true };
+    } catch (error) {
+      log.warn('读取 Folia 音量失败', error);
+      return null;
+    }
+  }
+
+  function normalizeQueueSong(song, index) {
+    if (!song || typeof song !== 'object') return null;
+    const name = String(song.name || song.title || '').trim().slice(0, 160);
+    if (!name) return null;
+    let artist = '';
+    if (Array.isArray(song.artists)) {
+      artist = song.artists
+        .map((item) => (typeof item === 'string' ? item : (item && (item.name || item.title)) || ''))
+        .filter(Boolean)
+        .join(' / ');
+    }
+    if (!artist) artist = String(song.artist || '').trim();
+    const ref = typeof song.ref === 'string' ? song.ref : '';
+    return { index, name, artist: artist.slice(0, 120), ref };
+  }
+
+  function readQueueSnapshot(playback = folium.playback, limit = 80) {
+    if (!playback || typeof playback.getQueue !== 'function') return null;
+    try {
+      const raw = playback.getQueue({ limit });
+      if (!raw || typeof raw !== 'object') return null;
+      const kind = raw.kind === 'stage' || raw.kind === 'fm' ? raw.kind : 'queue';
+      const length = Math.max(0, Number.isFinite(Number(raw.length)) ? Math.floor(Number(raw.length)) : 0);
+      const currentIndex = Number.isFinite(Number(raw.currentIndex)) ? Math.floor(Number(raw.currentIndex)) : -1;
+      const version = typeof raw.version === 'string' || typeof raw.version === 'number' ? raw.version : '';
+      const items = [];
+      if (kind !== 'stage' && Array.isArray(raw.items)) {
+        for (const entry of raw.items) {
+          if (!entry || typeof entry !== 'object') continue;
+          const index = Number.isFinite(Number(entry.index)) ? Math.floor(Number(entry.index)) : items.length;
+          const song = normalizeQueueSong(entry.song || entry, index);
+          if (song) items.push(song);
+        }
+      }
+      return { kind, length, currentIndex, version, items };
+    } catch (error) {
+      log.warn('读取 Folia 播放队列失败', error);
+      return null;
+    }
+  }
+
+  function summarizeQueue(queue) {
+    if (!queue || typeof queue !== 'object') return null;
+    const kind = queue.kind === 'stage' || queue.kind === 'fm' ? queue.kind : 'queue';
+    const length = Math.max(0, Number(queue.length) || 0);
+    const currentIndex = Number.isFinite(Number(queue.currentIndex)) ? Math.floor(Number(queue.currentIndex)) : -1;
+    let next = null;
+    if (kind !== 'stage' && Array.isArray(queue.items)) {
+      const target = currentIndex + 1;
+      const item = queue.items.find((entry) => entry && entry.index === target);
+      if (item) next = { name: item.name, artist: item.artist || '' };
+    }
+    return { kind, length, currentIndex, next };
+  }
+
   // 悬浮播放控制条 / 右键菜单 / 命令面板共用的 Folia 播放控制入口。
   // shuffleQueue() 返回 false 表示当前队列无法打乱；成功时由宿主自己给出反馈。
   function invokePlaybackAction(action, options = {}) {
@@ -90,8 +160,22 @@ export default async function activate(folium) {
     try {
       if (act === 'query') {
         const state = readState();
+        const volume = readVolumeState(playback);
+        const queue = summarizeQueue(readQueueSnapshot(playback, 80));
+        const extra = {
+          ...(volume ? { volume: volume.volume, muted: volume.muted } : {}),
+          ...(queue ? { queue } : {}),
+        };
         if (!state) {
-          return { ok: true, action: act, likeReady: false, liked: false, canLike: false, loopMode: readLoopMode() };
+          return {
+            ok: true,
+            action: act,
+            likeReady: false,
+            liked: false,
+            canLike: false,
+            loopMode: readLoopMode(),
+            ...extra,
+          };
         }
         const detail = detailFromState(state);
         return {
@@ -102,6 +186,7 @@ export default async function activate(folium) {
           state: ['playing', 'paused', 'stopped'].includes(state.state) ? state.state : '',
           position: Number.isFinite(Number(state.position)) ? Math.max(0, Number(state.position)) : null,
           duration: Number.isFinite(Number(state.duration)) ? Math.max(0, Number(state.duration)) : null,
+          ...extra,
         };
       }
       if (act === 'previous') {
@@ -156,6 +241,44 @@ export default async function activate(folium) {
         playback.setLoopMode(next);
         const label = next === 'all' ? '列表循环' : next === 'one' ? '单曲循环' : '顺序播放';
         return { ok: true, action: act, loopMode: next, message: `播放模式：${label}` };
+      }
+      if (act === 'volume') {
+        if (typeof playback.setVolume !== 'function') return fail('当前 Folia 版本不支持调节音量', 'unavailable');
+        const rawValue = Number(options && options.value);
+        if (!Number.isFinite(rawValue)) return fail('音量数值无效', 'invalid');
+        const value = Math.min(1, Math.max(0, rawValue));
+        const before = readVolumeState(playback);
+        playback.setVolume(value);
+        let muted = before ? before.muted : false;
+        if (muted && value > 0.001 && typeof playback.setMuted === 'function') {
+          try {
+            playback.setMuted(false);
+            muted = false;
+          } catch (error) {
+            log.warn('取消静音失败', error);
+          }
+        }
+        const after = readVolumeState(playback);
+        return {
+          ok: true,
+          action: act,
+          volume: after ? after.volume : value,
+          muted: after ? after.muted : muted,
+        };
+      }
+      if (act === 'mute') {
+        if (typeof playback.setMuted !== 'function') return fail('当前 Folia 版本不支持静音', 'unavailable');
+        const before = readVolumeState(playback);
+        const target =
+          typeof (options && options.muted) === 'boolean' ? options.muted : !(before && before.muted);
+        playback.setMuted(target);
+        const after = readVolumeState(playback);
+        return {
+          ok: true,
+          action: act,
+          muted: after ? after.muted : target,
+          ...(after ? { volume: after.volume } : {}),
+        };
       }
       if (act === 'seek') {
         if (typeof playback.seek !== 'function') return fail('当前 Folia 版本不支持调整播放进度', 'unavailable');
@@ -816,10 +939,14 @@ export default async function activate(folium) {
       const offPlayback = folium.rpc.on('pet-playback', (payload) => {
         const action = payload && typeof payload.action === 'string' ? payload.action : '';
         const seconds = payload && payload.seconds !== undefined ? payload.seconds : undefined;
+        const value = payload && payload.value !== undefined ? payload.value : undefined;
+        const muted = payload && payload.muted !== undefined ? payload.muted : undefined;
         const requestId = payload && payload.requestId !== undefined ? payload.requestId : undefined;
         const result = invokePlaybackAction(action, {
-          silent: action === 'shuffle' || action === 'query' || action === 'loop-next',
+          silent: action === 'shuffle' || action === 'query' || action === 'loop-next' || action === 'volume',
           seconds,
+          value,
+          muted,
           requestId,
         });
         // 成功也回传：主进程据此同步收藏状态 / 进度条 / 播放模式；失败时回到主进程让悬浮控制条抖动提示。
@@ -837,6 +964,9 @@ export default async function activate(folium) {
           state: result.state,
           position: result.position,
           duration: result.duration,
+          volume: result.volume,
+          muted: result.muted,
+          queue: result.queue,
         }).catch(() => {});
       });
       if (typeof offPlayback === 'function') cleanups.push(offPlayback);
@@ -858,6 +988,26 @@ export default async function activate(folium) {
           }
         });
         if (typeof offLoop === 'function') cleanups.push(offLoop);
+        // 0.9.10：Folia 自身调节音量或队列变化时同步给迷你播放器。
+        const offVolume = folium.events.on('playback.volumeChanged', (event) => {
+          let state = readVolumeState(folium.playback);
+          if (event && typeof event === 'object') {
+            const volume = Number(event.volume);
+            if (Number.isFinite(volume)) {
+              state = {
+                volume: Math.min(1, Math.max(0, volume)),
+                muted: event.muted === undefined ? Boolean(state && state.muted) : event.muted === true,
+              };
+            }
+          }
+          if (state) call('playback-volume-sync', state).catch(() => {});
+        });
+        if (typeof offVolume === 'function') cleanups.push(offVolume);
+        const offQueue = folium.events.on('playback.queueChanged', () => {
+          const queue = readQueueSnapshot(folium.playback, 80);
+          if (queue) call('playback-queue-sync', { queue }).catch(() => {});
+        });
+        if (typeof offQueue === 'function') cleanups.push(offQueue);
         for (const eventName of ['playback.songChanged', 'account.changed']) {
           const offProbe = folium.events.on(eventName, () => {
             probePlaylistCapability(false);
@@ -905,6 +1055,70 @@ export default async function activate(folium) {
       if (typeof offPlaylist === 'function') cleanups.push(offPlaylist);
     } catch (error) {
       log.warn('订阅歌单操作失败', error);
+    }
+    // 0.9.10：主进程转发的播放队列读取 / 点歌动作，结果通过 queue-action-result 回传。
+    try {
+      const offQueueAction = folium.rpc.on('pet-queue', async (payload) => {
+        const info = payload && typeof payload === 'object' ? payload : {};
+        const action = String(info.action || '');
+        const requestId = info.requestId;
+        const reply = (result) => {
+          call('queue-action-result', { action, requestId, ...result }).catch(() => {});
+        };
+        if (action === 'list') {
+          const queue = readQueueSnapshot(folium.playback, 80);
+          if (!queue) {
+            reply({ ok: false, reason: 'unavailable' });
+            return;
+          }
+          reply({ ok: true, queue });
+          return;
+        }
+        if (action === 'play') {
+          const playback = folium.playback;
+          if (!playback || typeof playback.playQueueItem !== 'function') {
+            reply({ ok: false, reason: 'unavailable' });
+            return;
+          }
+          const index = Number(info.index);
+          if (!Number.isInteger(index) || index < 0) {
+            reply({ ok: false, reason: 'invalid-index' });
+            return;
+          }
+          // Folia 的 playQueueItem(index, expectedRef?) 第二个参数是「预期歌曲 ref」而非队列 version；
+          // 传队列 version 会被宿主校验为不匹配并返回 false，因此这里只传 index。
+          // 队列模式/下标合法性先由 getQueue 快照判断，便于区分真正原因。
+          const before = readQueueSnapshot(playback, 1);
+          if (before && before.kind === 'stage') {
+            reply({ ok: false, reason: 'stage' });
+            return;
+          }
+          if (before && before.kind !== 'fm' && before.length > 0 && index >= before.length) {
+            reply({ ok: false, reason: 'queue-changed' });
+            return;
+          }
+          try {
+            const played = await playback.playQueueItem(index);
+            if (!played) {
+              reply({ ok: false, reason: 'queue-changed' });
+              return;
+            }
+            reply({ ok: true, index });
+          } catch (error) {
+            log.warn('切换播放队列歌曲失败', error);
+            reply({
+              ok: false,
+              reason: 'failed',
+              message: error && error.message ? String(error.message).slice(0, 120) : '',
+            });
+          }
+          return;
+        }
+        reply({ ok: false, reason: 'unsupported' });
+      });
+      if (typeof offQueueAction === 'function') cleanups.push(offQueueAction);
+    } catch (error) {
+      log.warn('订阅播放队列操作失败', error);
     }
   }
 

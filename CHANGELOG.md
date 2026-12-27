@@ -1,6 +1,14 @@
 # 更新日志
 
-本文件记录「桌面宠物」模组的版本变更；当前最新版本为 **0.9.10**（歌单收藏结果本地 toast 提示 + 上架准备修复 + 形象精简批）。上架材料已就绪，公开仓库与 `v0.9.10` tag 已推送，模组市场提交 issue 见仓库提交记录。
+本文件记录「桌面宠物」模组的版本变更；当前最新版本为 **0.9.10**（歌单收藏结果本地 toast 提示 + 上架准备修复 + 形象精简批 + P1/P2 新能力批）。上架材料已就绪，公开仓库与 `v0.9.10` tag 已推送（送审 commit `5e5fdcd`），模组市场提交 issue 见仓库提交记录；本机版新增内容尚未提交 / 推送。
+
+## 0.9.10 P1/P2 新能力批（2026-12-27，版本号不变，仅本机版）
+
+- **迷你播放器音量**：右下角新增喇叭按钮（点击静音 / 恢复）、悬停或聚焦向左展开滑条、滚轮 ±5%，与 Folia 自带音量条 / 系统媒体键双向同步（`playback.volumeChanged` → `playback-volume-sync`）；不新增权限，不写模组配置。
+- **下一首预告与播放队列**：顶部信息区第三行显示下一首（歌名 — 歌手），点击 / 右键「播放队列…」打开队列浮层，可刷新、查看当前项并点击切歌（`pet-queue` / `queue-action-result`）；兼容队列、FM、舞台模式与空 / 加载 / 超时 / 错误状态，与歌单面板互斥，Esc / 失焦关闭。`getQueue({ limit: 80 })` 返回居中窗口；Folia 的 `playQueueItem(index, expectedRef?)` 第二参数是「预期歌曲 ref」而非队列 version，点歌只传 `index`，并根据 `getQueue` 快照区分舞台模式（`stage`）、队列更新（`queue-changed`）与非法下标。
+- **单曲歌词分享卡片**：顶部下载按钮或右键「生成歌词卡片…」用 canvas 生成 1080×1440 PNG（封面取色渐变、模糊封面、歌名歌手、当前歌词、陪伴天数、底部频谱），经 `desktop-controls:export-song-card` 由主进程校验 PNG 魔数 / 大小后弹出另存对话框（默认系统图片目录，文件名「桌宠歌词卡片-歌名-日期.png」）。
+- **频谱样式与主题配色**：`playbackControlsSpectrum`（bars 密排柱 / mirror 镜像 / wave 波形）与 `playbackControlsPalette`（auto / amber / mint / sky / rose / violet）；主题色覆盖图标高亮、进度条、频谱与底光，`auto` 继续跟随封面取色与歌曲氛围，歌词卡片仍优先封面取色。设置中心新增两行下拉，共 27 项配置；`mod.json`、README、MARKET 同步。
+- **验证**：新增 `test/playback-controls-p1-p2.test.cjs`（6 项），全量 **205/205 通过**；`_research/verify_p1_p2_runtime.cjs` 在 Edge 无头中用真实 controls 页面 + 模拟宿主跑通音量滑条 / 静音、下一首文案、队列打开 / 点歌 / Esc 关闭、歌词卡片 PNG（约 1.88 MB base64）与 toast、wave / mirror 频谱与 rose / auto 配色切换，并输出界面与卡片截图。已在真实 Folia 0.8.4 / Electron 真机验证：音量滑条 35% / 静音 / 恢复与 100% 回读、队列浮层读取 205 首并显示第 191 首、点歌切到第 192 首再切回第 191 首、Esc 关闭、真实另存对话框导出 1080×1440 PNG（约 1.47 MB，封面 / 歌词 / 陪伴第 6 天渲染正常）、非法 PNG IPC 校验。尚未提交 Git / 推送 / 更新上架 Issue。
 
 ## 0.9.10 歌词尺寸修复批（2026-12-27，版本号不变，仅本机版）
 

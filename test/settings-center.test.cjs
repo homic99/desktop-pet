@@ -22,6 +22,8 @@ const EXPECTED_KEYS = [
   'playbackControlsMode',
   'playbackControlsPosition',
   'playbackControlsStyle',
+  'playbackControlsSpectrum',
+  'playbackControlsPalette',
   'moodLink',
   'moodIntensity',
   'luluOutfit',
@@ -63,8 +65,8 @@ test('桌宠设置中心有「桌宠设置 / 形象管理 / 听歌陪伴」三�
   }
 });
 
-test('设置中心覆盖全部 25 项配置，且为唯一设置来源', () => {
-  assert.equal(EXPECTED_KEYS.length, 25);
+test('设置中心覆盖全部 27 项配置，且为唯一设置来源', () => {
+  assert.equal(EXPECTED_KEYS.length, 27);
   const html = read('manager.html');
   const keys = [...html.matchAll(/data-setting="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(keys.slice().sort(), EXPECTED_KEYS.slice().sort(), '设置中心控件应与配置项一一对应');

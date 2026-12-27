@@ -41,6 +41,25 @@ contextBridge.exposeInMainWorld('desktopPlaybackControls', {
     ipcRenderer.on('desktop-controls:playlist-panel', listener);
     return () => ipcRenderer.removeListener('desktop-controls:playlist-panel', listener);
   },
+  onQueuePanel: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('desktop-controls:queue-panel', listener);
+    return () => ipcRenderer.removeListener('desktop-controls:queue-panel', listener);
+  },
+  onExportCardRequest: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('desktop-controls:export-card-request', listener);
+    return () => ipcRenderer.removeListener('desktop-controls:export-card-request', listener);
+  },
+  exportSongCard: (payload) =>
+    ipcRenderer.invoke(
+      'desktop-controls:export-song-card',
+      payload && typeof payload === 'object'
+        ? { png: String(payload.png || ''), song: String(payload.song || ''), filename: String(payload.filename || '') }
+        : { png: '', song: '', filename: '' },
+    ),
   command: (action, payload) =>
     ipcRenderer.send(
       'desktop-controls:command',

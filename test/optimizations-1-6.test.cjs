@@ -34,9 +34,9 @@ test('优化 2：黑胶唱片旋转遵循系统减少动态效果，并与迷你
   assert.match(model, /vinylReducedMotion = reduced;/);
   assert.match(model, /vinylSpin\.step\(rawDt, vinylPlayW\)/);
   assert.match(model, /reducedMotion:\s*vinylReducedMotion/);
-  // 不新增配置项：仍保持设置中心 25 项硬约束。
+  // 0.9.10 新增频谱样式与主题配色两项后，设置中心为 27 项硬约束。
   const settingsTest = read('test/settings-center.test.cjs');
-  assert.match(settingsTest, /assert\.equal\(EXPECTED_KEYS\.length,\s*25\)/);
+  assert.match(settingsTest, /assert\.equal\(EXPECTED_KEYS\.length,\s*27\)/);
   // 3D 开关已删除，减少动态效果仍由 CSS / 模型层实现
   assert.match(read('pet3d/lulu-model.js'), /reducedMotion/);
   assert.match(read('controls.css') + read('pet.css'), /prefers-reduced-motion/);

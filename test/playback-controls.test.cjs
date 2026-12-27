@@ -460,7 +460,7 @@ test('0.9.4 迷你播放器接入真实歌曲封面、缓存与三档外观', ()
   assert.ok(!read('client.mjs').includes('settingsSections.register'), 'Folia 设置页不再重复注册外观设置');
 
   const manifest = JSON.parse(read('mod.json'));
-  for (const token of ['封面', '轻透玻璃', '透明', '25 项配置']) {
+  for (const token of ['封面', '轻透玻璃', '透明', '27 项配置']) {
     assert.ok(manifest.description.includes(token) || manifest.version === token, `mod.json 缺少 ${token}`);
   }
 });

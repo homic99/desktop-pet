@@ -282,6 +282,35 @@
               </div>
               <div class="setting-row">
                 <div class="setting-copy">
+                  <div class="setting-title">频谱样式</div>
+                  <p class="setting-desc">控制条底部节拍频谱的形态：密排柱是默认的竖条频谱；镜像以中线为中心上下对称展开；波形把频谱渲染成沿中线起伏的流光细线。宽度或高度变化时会自动重排。</p>
+                </div>
+                <div class="setting-control">
+                  <select class="select-input" data-setting="playbackControlsSpectrum" aria-label="频谱样式">
+                    <option value="bars">密排柱（默认）</option>
+                    <option value="mirror">镜像</option>
+                    <option value="wave">波形</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <div class="setting-title">主题配色</div>
+                  <p class="setting-desc">控制条图标高亮、进度条、频谱与歌词卡片的主色。自动会跟随当前歌曲封面取色和歌曲氛围色；也可以固定为暖金、薄荷、冰蓝、樱粉、暮紫。歌词卡片仍会优先使用封面取色。</p>
+                </div>
+                <div class="setting-control">
+                  <select class="select-input" data-setting="playbackControlsPalette" aria-label="主题配色">
+                    <option value="auto">跟随封面与氛围（默认）</option>
+                    <option value="amber">暖金</option>
+                    <option value="mint">薄荷</option>
+                    <option value="sky">冰蓝</option>
+                    <option value="rose">樱粉</option>
+                    <option value="violet">暮紫</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy">
                   <div class="setting-title">歌曲氛围联动</div>
                   <p class="setting-desc">听歌时根据歌名、歌手、当前歌词和 Folia 播放音频的能量 / BPM 推断歌曲氛围（元气动感、甜暖心动、治愈松弛、深夜怀旧、专注律动），让桌宠呈现对应色光、粒子与节拍增益；只分析本机播放内容，不访问麦克风。</p>
                 </div>

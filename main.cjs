@@ -19,6 +19,8 @@ const {
   normalizeLyricColor,
   normalizePlaybackControlsMode,
   normalizePlaybackControlsStyle,
+  normalizePlaybackControlsSpectrum,
+  normalizePlaybackControlsPalette,
   clampSize,
   clampSetting,
   sanitizeConfigPatch,
@@ -69,7 +71,10 @@ const PLAYBACK_CONTROLS_POLL_MS = 80;
 const PLAYBACK_CONTROLS_HIDE_FADE_MS = 160;
 const LISTENING_PERSIST_MS = 12000;
 const LISTENING_EXPORT_MAX_BASE64 = 12 * 1024 * 1024;
-const PLAYBACK_ACTIONS = ['previous', 'next', 'toggle', 'play', 'pause', 'shuffle', 'loop-next', 'seek', 'like'];
+const PLAYBACK_ACTIONS = ['previous', 'next', 'toggle', 'play', 'pause', 'shuffle', 'loop-next', 'seek', 'like', 'volume', 'mute'];
+const QUEUE_LIST_TIMEOUT_MS = 5000;
+const QUEUE_PLAY_TIMEOUT_MS = 5000;
+const QUEUE_MAX_ITEMS = 80;
 const LOOP_MODES = ['off', 'all', 'one'];
 const PLAYBACK_CONTROLS_UI_MIN_MS = 150;
 const PLAYBACK_DETAIL_COOLDOWN_MS = 1200;
@@ -119,6 +124,9 @@ module.exports = function activate(api) {
     liked: false,
     canLike: false,
     loopMode: 'off',
+    volume: null,
+    muted: false,
+    queue: { kind: '', length: 0, currentIndex: -1, next: null },
     updatedAt: 0,
   };
   let playbackDetailSeq = 0;
@@ -135,6 +143,13 @@ module.exports = function activate(api) {
   let playlistAddSeq = 0;
   let playlistAddPendingId = 0;
   let playlistAddTimer = null;
+  let queuePanel = createQueuePanelState();
+  let queueRequestSeq = 0;
+  let queueListPendingId = 0;
+  let queueListTimer = null;
+  let queuePlayPendingId = 0;
+  let queuePlayTimer = null;
+  let queuePlaySeq = 0;
   let coverArtService = null;
   let coverSync = null;
   let lastKnownSnapshot = summarizeSnapshot(null);
@@ -307,7 +322,7 @@ module.exports = function activate(api) {
     onCoverReady: (summary) => updatePlaybackControlsUI(summary, true),
   });
   fileLog(
-    `activate version=${MOD_VERSION} stage=${STAGE} dataDir=${dataDir} customSkins=${customSkinCache.length} lyricFont=${config.lyricFontSize} lyricDisplay=${config.lyricDisplay} lyricColor=${config.lyricColor} autonomy=${config.autonomousBehavior}/${config.autonomousBubble} roam=${config.desktopRoam} beat=${config.beatReactive}/${config.beatIntensity} outfit=${config.luluOutfit} autoOutfit=${config.luluAutoOutfit}/${config.luluOutfitIntervalMin} nickname=${config.petNickname || '-'} dblClick=${config.doubleClickAction} controls=${config.playbackControls}/${config.playbackControlsMode}/${config.playbackControlsPosition}/${config.playbackControlsStyle} mood=${config.moodLink}/${config.moodIntensity}`,
+    `activate version=${MOD_VERSION} stage=${STAGE} dataDir=${dataDir} customSkins=${customSkinCache.length} lyricFont=${config.lyricFontSize} lyricDisplay=${config.lyricDisplay} lyricColor=${config.lyricColor} autonomy=${config.autonomousBehavior}/${config.autonomousBubble} roam=${config.desktopRoam} beat=${config.beatReactive}/${config.beatIntensity} outfit=${config.luluOutfit} autoOutfit=${config.luluAutoOutfit}/${config.luluOutfitIntervalMin} nickname=${config.petNickname || '-'} dblClick=${config.doubleClickAction} controls=${config.playbackControls}/${config.playbackControlsMode}/${config.playbackControlsPosition}/${config.playbackControlsStyle}/${config.playbackControlsSpectrum}/${config.playbackControlsPalette} mood=${config.moodLink}/${config.moodIntensity}`,
   );
 
   // Folia 退出时会关闭所有窗口：必须在 before-quit 标记，避免把"隐藏桌宠"误写进配置。
@@ -853,6 +868,8 @@ module.exports = function activate(api) {
       'playbackControlsMode',
       'playbackControlsPosition',
       'playbackControlsStyle',
+      'playbackControlsSpectrum',
+      'playbackControlsPalette',
       'moodLink',
       'moodIntensity',
     ]) {
@@ -1362,6 +1379,14 @@ module.exports = function activate(api) {
       }
       message.seconds = seconds;
     }
+    if (act === 'volume') {
+      const value = Number(extra.value);
+      if (!Number.isFinite(value)) return { ok: false, error: 'invalid volume value' };
+      message.value = Math.min(1, Math.max(0, value));
+    }
+    if (act === 'mute') {
+      if (typeof extra.muted === 'boolean') message.muted = extra.muted;
+    }
     if (act === 'like') {
       playbackLikeSeq += 1;
       pendingLikeRequestId = `like-${playbackLikeSeq}`;
@@ -1415,6 +1440,9 @@ module.exports = function activate(api) {
       liked: false,
       canLike: false,
       loopMode: previousLoopMode,
+      volume: playbackDetails.volume,
+      muted: playbackDetails.muted === true,
+      queue: { kind: '', length: 0, currentIndex: -1, next: null },
       updatedAt: 0,
     };
     playbackDetailSeq += 1;
@@ -1637,6 +1665,7 @@ module.exports = function activate(api) {
       sendPlaylistFeedback(false, '正在连接 Folia，请稍后再试');
       return;
     }
+    if (queuePanel.open) closeQueuePanel('switch');
     invalidatePlaylistRequests();
     playlistPanel.open = true;
     playlistPanel.songRef = songRef;
@@ -1848,6 +1877,375 @@ module.exports = function activate(api) {
     return { ok: true };
   }
 
+  // ---------- 0.9.10 迷你播放器「下一首预告 / 播放队列」 ----------
+
+  function createQueuePanelState(placement = 'up') {
+    return {
+      open: false,
+      placement: placement === 'down' ? 'down' : 'up',
+      status: 'idle',
+      loading: false,
+      kind: '',
+      length: 0,
+      currentIndex: -1,
+      version: '',
+      items: [],
+      error: '',
+      pendingIndex: -1,
+      songKey: '',
+      requestId: 0,
+    };
+  }
+
+  function isAnyPlaybackPanelOpen() {
+    return Boolean(playlistPanel.open || queuePanel.open);
+  }
+
+  function activePlaybackPanel() {
+    if (playlistPanel.open) return playlistPanel;
+    if (queuePanel.open) return queuePanel;
+    return null;
+  }
+
+  function pushActivePlaybackPanel() {
+    if (playlistPanel.open) pushPlaybackPlaylistPanel();
+    else if (queuePanel.open) pushPlaybackQueuePanel();
+  }
+
+  function normalizeQueueSummary(raw) {
+    const src = raw && typeof raw === 'object' ? raw : null;
+    if (!src) return { kind: '', length: 0, currentIndex: -1, next: null };
+    const kind = src.kind === 'stage' || src.kind === 'fm' ? src.kind : 'queue';
+    const length = Math.max(0, Number.isFinite(Number(src.length)) ? Math.floor(Number(src.length)) : 0);
+    let currentIndex = Number.isFinite(Number(src.currentIndex)) ? Math.floor(Number(src.currentIndex)) : -1;
+    if (length > 0) currentIndex = Math.min(length - 1, Math.max(-1, currentIndex));
+    else currentIndex = -1;
+    let next = null;
+    if (kind !== 'stage' && src.next && typeof src.next === 'object' && src.next.name) {
+      next = {
+        name: String(src.next.name).trim().slice(0, 160),
+        artist: String(src.next.artist || '').trim().slice(0, 120),
+      };
+    }
+    return { kind, length, currentIndex, next };
+  }
+
+  function normalizeQueueItems(raw) {
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const items = [];
+    for (const entry of raw) {
+      if (!entry || typeof entry !== 'object') continue;
+      const index = Number(entry.index);
+      if (!Number.isInteger(index) || index < 0 || seen.has(index)) continue;
+      const name = String(entry.name || '').trim().slice(0, 160);
+      if (!name) continue;
+      seen.add(index);
+      items.push({
+        index,
+        name,
+        artist: String(entry.artist || '').trim().slice(0, 120),
+        ref: typeof entry.ref === 'string' ? entry.ref.slice(0, 240) : '',
+      });
+    }
+    items.sort((a, b) => a.index - b.index);
+    return items.slice(0, QUEUE_MAX_ITEMS);
+  }
+
+  function buildQueuePanelPayload() {
+    const panel = queuePanel;
+    return {
+      open: panel.open,
+      placement: panel.placement,
+      status: panel.status,
+      loading: panel.loading,
+      kind: panel.kind,
+      length: panel.length,
+      currentIndex: panel.currentIndex,
+      version: panel.version,
+      items: panel.open ? panel.items.map((item) => ({ ...item })) : [],
+      error: panel.error,
+      pendingIndex: panel.pendingIndex,
+      truncated: panel.open && panel.length > panel.items.length && panel.items.length > 0,
+    };
+  }
+
+  function pushPlaybackQueuePanel() {
+    sendToPlaybackControls('desktop-controls:queue-panel', buildQueuePanelPayload());
+  }
+
+  function sendQueueFeedback(ok, message, tone) {
+    sendToPlaybackControls('desktop-controls:feedback', {
+      action: 'queue',
+      ok: Boolean(ok),
+      message: String(message || ''),
+      tone: tone || (ok ? 'success' : 'error'),
+    });
+  }
+
+  function clearQueueListTimer() {
+    if (queueListTimer) {
+      clearTimeout(queueListTimer);
+      queueListTimer = null;
+    }
+  }
+
+  function clearQueuePlayTimer() {
+    if (queuePlayTimer) {
+      clearTimeout(queuePlayTimer);
+      queuePlayTimer = null;
+    }
+  }
+
+  function invalidateQueueRequests() {
+    queueRequestSeq += 1;
+    queueListPendingId = 0;
+    clearQueueListTimer();
+    queuePlaySeq += 1;
+    queuePlayPendingId = 0;
+    clearQueuePlayTimer();
+  }
+
+  function resetQueuePanelState() {
+    invalidateQueueRequests();
+    queuePanel = createQueuePanelState(queuePanel.placement);
+  }
+
+  function queueFailureMessage(reason) {
+    const value = String(reason || '');
+    if (value === 'unavailable') return '当前 Folia 版本不支持读取播放队列';
+    if (value === 'timeout') return '读取播放队列超时，请重试';
+    if (value === 'network') return '正在连接 Folia，请稍后再试';
+    return '播放队列读取失败，请重试';
+  }
+
+  function applyQueuePanelSnapshot(queue) {
+    const summary = normalizeQueueSummary(queue);
+    const version =
+      queue && (typeof queue.version === 'string' || typeof queue.version === 'number') ? queue.version : '';
+    queuePanel.kind = summary.kind;
+    queuePanel.length = summary.length;
+    queuePanel.currentIndex = summary.currentIndex;
+    queuePanel.version = version;
+    queuePanel.items = summary.kind === 'stage' ? [] : normalizeQueueItems(queue && queue.items);
+    queuePanel.status = 'ready';
+    queuePanel.loading = false;
+    queuePanel.error = '';
+    queuePanel.songKey = songKeyOfSnapshot(lastKnownSnapshot);
+  }
+
+  function finishQueueListFailure(seq, info, alreadyCleared = false) {
+    if (!alreadyCleared && seq !== queueListPendingId) return;
+    queueListPendingId = 0;
+    clearQueueListTimer();
+    const failure = info && typeof info === 'object' ? info : {};
+    const message = queueFailureMessage(failure.reason);
+    if (queuePanel.open) {
+      queuePanel.status = 'error';
+      queuePanel.loading = false;
+      queuePanel.error = message;
+      queuePanel.items = [];
+      queuePanel.pendingIndex = -1;
+      pushPlaybackQueuePanel();
+    }
+    fileLog(`queue list failed seq=${seq} reason=${String(failure.reason || '')}`);
+  }
+
+  function requestQueueList() {
+    if (disposed || !queuePanel.open) return;
+    clearQueueListTimer();
+    queueRequestSeq += 1;
+    const seq = queueRequestSeq;
+    queueListPendingId = seq;
+    queuePanel.loading = true;
+    queuePanel.error = '';
+    if (!queuePanel.items.length) queuePanel.status = 'loading';
+    pushPlaybackQueuePanel();
+    if (!rpcReady) {
+      finishQueueListFailure(seq, { reason: 'network' });
+      return;
+    }
+    try {
+      api.rpc.send('pet-queue', { action: 'list', requestId: seq });
+    } catch (error) {
+      fileLog(`queue list send failed ${String((error && error.message) || error)}`);
+      finishQueueListFailure(seq, { reason: 'network' });
+      return;
+    }
+    queueListTimer = setTimeout(() => {
+      queueListTimer = null;
+      if (disposed || seq !== queueRequestSeq || queueListPendingId !== seq) return;
+      finishQueueListFailure(seq, { reason: 'timeout' });
+    }, QUEUE_LIST_TIMEOUT_MS);
+  }
+
+  function openQueuePanel() {
+    if (!rpcReady) {
+      sendQueueFeedback(false, '正在连接 Folia，请稍后再试', 'error');
+      return;
+    }
+    if (playlistPanel.open) closePlaylistPanel('switch');
+    clearQueueListTimer();
+    clearQueuePlayTimer();
+    queuePlayPendingId = 0;
+    queuePanel.open = true;
+    queuePanel.status = 'loading';
+    queuePanel.loading = false;
+    queuePanel.kind = '';
+    queuePanel.length = 0;
+    queuePanel.currentIndex = -1;
+    queuePanel.version = '';
+    queuePanel.items = [];
+    queuePanel.error = '';
+    queuePanel.pendingIndex = -1;
+    queuePanel.songKey = songKeyOfSnapshot(lastKnownSnapshot);
+    queuePanel.requestId = queueRequestSeq;
+    updatePlaybackControlsLayout(true);
+    pushPlaybackQueuePanel();
+    fileLog('queue panel open');
+    requestQueueList();
+  }
+
+  function closeQueuePanel(reason = '') {
+    if (!queuePanel.open) return;
+    const placement = queuePanel.placement;
+    invalidateQueueRequests();
+    queuePanel = createQueuePanelState(placement);
+    if (!disposed && playbackControlsWin && !playbackControlsWin.isDestroyed()) {
+      updatePlaybackControlsLayout(true);
+      pushPlaybackQueuePanel();
+    }
+    if (reason) fileLog(`queue panel closed reason=${reason}`);
+  }
+
+  function toggleQueuePanel() {
+    if (queuePanel.open) {
+      closeQueuePanel('toggle');
+      return;
+    }
+    openQueuePanel();
+  }
+
+  function refreshQueuePanel() {
+    if (!queuePanel.open || queuePanel.pendingIndex >= 0) return;
+    requestQueueList();
+  }
+
+  function handleQueuePlayFailure(seq, info, alreadyCleared = false) {
+    if (!alreadyCleared && seq !== queuePlayPendingId) return;
+    queuePlayPendingId = 0;
+    clearQueuePlayTimer();
+    const failure = info && typeof info === 'object' ? info : {};
+    const reason = String(failure.reason || '');
+    const message =
+      reason === 'timeout'
+        ? '切换歌曲超时，请重试'
+        : reason === 'stage'
+          ? '当前播放模式无法从队列切歌'
+          : reason === 'queue-changed'
+            ? '播放队列已更新，请重新选择歌曲'
+            : reason === 'invalid-index'
+              ? '这首歌不在当前播放队列中'
+              : reason === 'unavailable'
+                ? '当前 Folia 版本不支持从队列切歌'
+                : '切换歌曲失败，请重试';
+    if (queuePanel.open) {
+      queuePanel.pendingIndex = -1;
+      queuePanel.error = message;
+      pushPlaybackQueuePanel();
+    }
+    sendQueueFeedback(false, message, 'error');
+    fileLog(`queue play failed seq=${seq} reason=${reason}`);
+    if (reason === 'queue-changed' && queuePanel.open) requestQueueList();
+  }
+
+  function playQueueItemFromPanel(payload) {
+    if (!queuePanel.open || queuePanel.status !== 'ready' || queuePanel.loading || queuePanel.pendingIndex >= 0) return;
+    const info = payload && typeof payload === 'object' ? payload : {};
+    const index = Number(info.index);
+    if (!Number.isInteger(index) || index < 0) return;
+    const target = queuePanel.items.find((item) => item.index === index);
+    if (!target || index === queuePanel.currentIndex) return;
+    if (!rpcReady) {
+      queuePanel.error = '正在连接 Folia，请稍后再试';
+      pushPlaybackQueuePanel();
+      sendQueueFeedback(false, queuePanel.error, 'error');
+      return;
+    }
+    queuePlaySeq += 1;
+    const seq = queuePlaySeq;
+    queuePlayPendingId = seq;
+    queuePanel.pendingIndex = index;
+    queuePanel.error = '';
+    pushPlaybackQueuePanel();
+    clearQueuePlayTimer();
+    try {
+      api.rpc.send('pet-queue', {
+        action: 'play',
+        requestId: seq,
+        index,
+        version: queuePanel.version === '' ? undefined : queuePanel.version,
+      });
+    } catch (error) {
+      fileLog(`queue play send failed ${String((error && error.message) || error)}`);
+      handleQueuePlayFailure(seq, { reason: 'network' });
+      return;
+    }
+    queuePlayTimer = setTimeout(() => {
+      queuePlayTimer = null;
+      if (disposed || seq !== queuePlaySeq || queuePlayPendingId !== seq) return;
+      handleQueuePlayFailure(seq, { reason: 'timeout' });
+    }, QUEUE_PLAY_TIMEOUT_MS);
+  }
+
+  function handleQueueActionResult(payload) {
+    const info = payload && typeof payload === 'object' ? payload : {};
+    const action = String(info.action || '');
+    if (action === 'list') {
+      const seq = Number(info.requestId);
+      if (!Number.isFinite(seq) || seq !== queueListPendingId) return { ok: true };
+      queueListPendingId = 0;
+      clearQueueListTimer();
+      if (info.ok !== true) {
+        finishQueueListFailure(seq, { reason: info.reason }, true);
+        return { ok: true };
+      }
+      const queue = info.queue && typeof info.queue === 'object' ? info.queue : null;
+      if (!queue) {
+        finishQueueListFailure(seq, { reason: 'failed' }, true);
+        return { ok: true };
+      }
+      playbackDetails.queue = normalizeQueueSummary(queue);
+      if (seq === queueRequestSeq && queuePanel.open) {
+        applyQueuePanelSnapshot(queue);
+        pushPlaybackQueuePanel();
+      }
+      updatePlaybackControlsUI(lastKnownSnapshot, true);
+      fileLog(
+        `queue list ok seq=${seq} kind=${playbackDetails.queue.kind} length=${playbackDetails.queue.length} items=${normalizeQueueItems(queue.items).length}`,
+      );
+      return { ok: true };
+    }
+    if (action === 'play') {
+      const seq = Number(info.requestId);
+      if (!Number.isFinite(seq) || seq !== queuePlayPendingId) return { ok: true };
+      queuePlayPendingId = 0;
+      clearQueuePlayTimer();
+      if (info.ok !== true) {
+        handleQueuePlayFailure(seq, { reason: info.reason }, true);
+        return { ok: true };
+      }
+      const index = queuePanel.pendingIndex;
+      const target = queuePanel.items.find((item) => item.index === index);
+      queuePanel.pendingIndex = -1;
+      if (queuePanel.open) closeQueuePanel('played');
+      sendQueueFeedback(true, target ? `正在播放：${target.name}` : '已切换歌曲', 'success');
+      fileLog(`queue play ok seq=${seq} index=${index}`);
+      return { ok: true };
+    }
+    return { ok: true };
+  }
+
   function playbackLoopLabel(mode) {
     if (mode === 'all') return '列表循环';
     if (mode === 'one') return '单曲循环';
@@ -1904,9 +2302,9 @@ module.exports = function activate(api) {
     };
   }
 
-  function sendToPlaybackControls(channel, payload) {
+  function sendToPlaybackControls(channel, payload, options = {}) {
     if (!playbackControlsWin || playbackControlsWin.isDestroyed()) return;
-    if (playbackControlsWin.webContents.isLoading()) return;
+    if (!options.force && playbackControlsWin.webContents.isLoading()) return;
     try {
       playbackControlsWin.webContents.send(channel, payload);
     } catch (error) {
@@ -1999,7 +2397,7 @@ module.exports = function activate(api) {
 
   function currentPlaybackControlsLayout() {
     const base = playbackControlsLayout();
-    if (!playlistPanel.open) return { base, layout: base, placement: 'up' };
+    if (!isAnyPlaybackPanelOpen()) return { base, layout: base, placement: 'up' };
     let area;
     try {
       area = displayWorkAreaFor({ x: base.x, y: base.y, width: base.width, height: base.height });
@@ -2020,12 +2418,13 @@ module.exports = function activate(api) {
     if (playbackControlsResize) return;
     const computed = currentPlaybackControlsLayout();
     const layout = computed.layout;
-    const placement = playlistPanel.open ? computed.placement : 'up';
-    const placementChanged = playlistPanel.open && playlistPanel.placement !== placement;
-    if (playlistPanel.open) playlistPanel.placement = placement;
-    const key = `${layout.x},${layout.y},${layout.width},${layout.height},${layout.side || ''},${playlistPanel.open ? placement : ''}`;
+    const activePanel = activePlaybackPanel();
+    const placement = activePanel ? computed.placement : 'up';
+    const placementChanged = Boolean(activePanel && activePanel.placement !== placement);
+    if (activePanel) activePanel.placement = placement;
+    const key = `${layout.x},${layout.y},${layout.width},${layout.height},${layout.side || ''},${activePanel ? placement : ''}`;
     if (!force && key === playbackControlsLastLayoutKey) {
-      if (placementChanged) pushPlaybackPlaylistPanel();
+      if (placementChanged) pushActivePlaybackPanel();
       return;
     }
     playbackControlsLastLayoutKey = key;
@@ -2052,7 +2451,7 @@ module.exports = function activate(api) {
         // 忽略置顶失败
       }
     }
-    if (placementChanged) pushPlaybackPlaylistPanel();
+    if (placementChanged) pushActivePlaybackPanel();
   }
 
   function schedulePlaybackControlsUpdate() {
@@ -2089,6 +2488,7 @@ module.exports = function activate(api) {
       const edge = playbackControlsLib.normalizeResizeEdge(data.edge);
       if (!edge) return;
       if (playlistPanel.open) closePlaylistPanel('resize');
+      if (queuePanel.open) closeQueuePanel('resize');
       let bounds;
       try {
         bounds = playbackControlsWin.getBounds();
@@ -2168,7 +2568,7 @@ module.exports = function activate(api) {
 
   function updatePlaybackControlsUI(snapshot, force = false) {
     if (!playbackControlsWin || playbackControlsWin.isDestroyed()) return;
-    if (playbackControlsWin.webContents.isLoading()) return;
+    if (playbackControlsWin.webContents.isLoading() && !force) return;
     const summary = snapshot && typeof snapshot === 'object' ? snapshot : summarizeSnapshot(null);
     const playing = summary.state === 'playing';
     const song = String(summary.song || '');
@@ -2214,6 +2614,24 @@ module.exports = function activate(api) {
       alwaysVisible: playbackControlsLib.isAlwaysVisibleMode(config.playbackControlsMode),
       canPlaylist: playlistControl.canPlaylist,
       playlistLabel: playlistControl.playlistLabel,
+      volume:
+        playbackDetails.volume !== null && Number.isFinite(Number(playbackDetails.volume))
+          ? Math.min(1, Math.max(0, Number(playbackDetails.volume)))
+          : null,
+      muted: playbackDetails.muted === true,
+      spectrum: normalizePlaybackControlsSpectrum(config.playbackControlsSpectrum),
+      palette: normalizePlaybackControlsPalette(config.playbackControlsPalette),
+      companionDays:
+        growth && Number.isFinite(Number(growth.companionDays)) ? Math.max(0, Number(growth.companionDays)) : 0,
+      upNext: {
+        kind: playbackDetails.queue ? playbackDetails.queue.kind : '',
+        length: playbackDetails.queue ? playbackDetails.queue.length : 0,
+        currentIndex: playbackDetails.queue ? playbackDetails.queue.currentIndex : -1,
+        next:
+          playbackDetails.queue && playbackDetails.queue.next
+            ? { ...playbackDetails.queue.next }
+            : null,
+      },
     };
     const key = JSON.stringify({
       playing: payload.playing,
@@ -2232,6 +2650,12 @@ module.exports = function activate(api) {
       alwaysVisible: payload.alwaysVisible,
       canPlaylist: payload.canPlaylist,
       playlistLabel: payload.playlistLabel,
+      volume: payload.volume === null ? null : Math.round(payload.volume * 200),
+      muted: payload.muted,
+      spectrum: payload.spectrum,
+      palette: payload.palette,
+      companionDays: payload.companionDays,
+      upNext: payload.upNext,
     });
     const periodic = playbackControlsVisible && playing && now - playbackControlsLastUiSentAt >= PLAYBACK_CONTROLS_UI_MIN_MS;
     if (!force && key === playbackControlsLastUiKey && !periodic) return;
@@ -2243,7 +2667,7 @@ module.exports = function activate(api) {
     playbackControlsLastUiKey = key;
     playbackControlsLastUiPosition = position;
     playbackControlsLastUiSentAt = now;
-    sendToPlaybackControls('desktop-controls:state', payload);
+    sendToPlaybackControls('desktop-controls:state', payload, { force });
   }
 
   function isCursorOverPlaybackControlsTarget() {
@@ -2407,18 +2831,16 @@ module.exports = function activate(api) {
     updatePlaybackControlsLayout(true);
     const wasVisible = playbackControlsVisible;
     if (!playbackControlsWin.isVisible()) {
-      sendToPlaybackControls('desktop-controls:visibility', { visible: true });
       try {
         playbackControlsWin.showInactive();
       } catch (error) {
         api.log.warn('显示播放控制条失败', error);
         return;
       }
-      playbackControlsVisible = true;
-    } else if (!playbackControlsVisible) {
-      playbackControlsVisible = true;
-      sendToPlaybackControls('desktop-controls:visibility', { visible: true });
     }
+    playbackControlsVisible = true;
+    // 每次确保显示时都重新下发可见性，避免 did-finish-load / 渲染层重载时首条消息丢失后舞台永久停在 opacity: 0。
+    sendToPlaybackControls('desktop-controls:visibility', { visible: true }, { force: true });
     if (!wasVisible) {
       updatePlaybackControlsUI(lastKnownSnapshot, true);
     }
@@ -2436,9 +2858,11 @@ module.exports = function activate(api) {
       playbackControlsVisible = false;
       stopPlaybackControlsBeatLoop();
       resetPlaylistPanelState();
+      resetQueuePanelState();
       return;
     }
     if (playlistPanel.open) closePlaylistPanel('controls-hidden');
+    if (queuePanel.open) closeQueuePanel('controls-hidden');
     if (!playbackControlsVisible) {
       if (immediate && playbackControlsWin.isVisible()) {
         try {
@@ -2495,8 +2919,14 @@ module.exports = function activate(api) {
       hidePlaybackControls({ immediate: true });
       return;
     }
+    if (queuePanel.open) {
+      // 播放队列面板打开时同样不自动隐藏，便于连续点歌。
+      playbackControlsHideAt = 0;
+      showPlaybackControls();
+      return;
+    }
     if (playbackControlsInteracting || playlistPanel.open) {
-      // 歌单面板打开时（包括键盘打开、光标暂时移出窗口）不自动隐藏，避免面板被 1.5 秒计时连带关闭。
+      // 歌单 / 队列面板打开时（包括键盘打开、光标暂时移出窗口）不自动隐藏，避免面板被 1.5 秒计时连带关闭。
       playbackControlsHideAt = 0;
       showPlaybackControls();
       return;
@@ -2552,6 +2982,13 @@ module.exports = function activate(api) {
       closePlaylistPanel('song-changed');
     }
     ensurePlaybackDetailsForSnapshot(lastKnownSnapshot, false);
+    if (queuePanel.open) {
+      const songKey = songKeyOfSnapshot(lastKnownSnapshot);
+      if (queuePanel.songKey !== songKey && !queuePanel.loading && !queueListPendingId) {
+        queuePanel.songKey = songKey;
+        requestQueueList();
+      }
+    }
     if (!playbackControlsWin || playbackControlsWin.isDestroyed()) return;
     updatePlaybackControlsLayout(true);
     updatePlaybackControlsUI(lastKnownSnapshot, Boolean(options.force));
@@ -2624,6 +3061,7 @@ module.exports = function activate(api) {
       resetPlaybackControlsCoverDedupe();
       resetPlaylistPanelState();
       clearAuxWindowReload('controls');
+      resetQueuePanelState();
       syncAuxTimers();
     });
     playbackControlsWin.webContents.on('did-finish-load', () => {
@@ -2634,10 +3072,12 @@ module.exports = function activate(api) {
       playbackControlsLastUiSentAt = 0;
       resetPlaybackControlsCoverDedupe();
       resetPlaylistPanelState();
+      resetQueuePanelState();
       lastKnownSnapshot = readSnapshot();
       updatePlaybackControlsLayout(true);
       updatePlaybackControlsUI(lastKnownSnapshot, true);
       pushPlaybackPlaylistPanel();
+      pushPlaybackQueuePanel();
       fileLog(`playback controls did-finish-load bounds=${JSON.stringify(playbackControlsWin.getBounds())}`);
       syncPlaybackControls({ force: true });
       syncAuxTimers();
@@ -2651,6 +3091,7 @@ module.exports = function activate(api) {
       playbackControlsLastUiSentAt = 0;
       resetPlaybackControlsCoverDedupe();
       resetPlaylistPanelState();
+      resetQueuePanelState();
       try {
         if (playbackControlsWin && !playbackControlsWin.isDestroyed()) playbackControlsWin.hide();
       } catch {
@@ -3461,6 +3902,36 @@ module.exports = function activate(api) {
       addPlaylistSong(payload);
       return;
     }
+    if (act === 'queue') {
+      toggleQueuePanel();
+      return;
+    }
+    if (act === 'queue-refresh') {
+      refreshQueuePanel();
+      return;
+    }
+    if (act === 'queue-close') {
+      closeQueuePanel(String(payload.reason || 'dismiss'));
+      return;
+    }
+    if (act === 'queue-play') {
+      playQueueItemFromPanel(payload);
+      return;
+    }
+    if (act === 'volume') {
+      const value = Number(payload.value);
+      if (!Number.isFinite(value)) return;
+      dispatchPlaybackAction('volume', 'controls', { value });
+      return;
+    }
+    if (act === 'mute') {
+      dispatchPlaybackAction(
+        'mute',
+        'controls',
+        typeof payload.muted === 'boolean' ? { muted: payload.muted } : {},
+      );
+      return;
+    }
     if (!PLAYBACK_ACTIONS.includes(act)) return;
     if (act === 'seek') {
       const seconds = Number(payload.seconds);
@@ -3483,10 +3954,94 @@ module.exports = function activate(api) {
   ipcMain.on('desktop-controls:interaction', onPlaybackControlsInteraction);
   ipcMain.on('desktop-controls:resize', onPlaybackControlsResize);
 
+  // 0.9.10：迷你播放器「生成歌词卡片」导出 PNG（仅接受控制条页面提交的 data URL）。
+  const onExportSongCard = async (event, payload) => {
+    if (!isPlaybackControlsSender(event)) return { ok: false, error: 'forbidden' };
+    if (!playbackControlsWin || playbackControlsWin.isDestroyed()) return { ok: false, error: 'window unavailable' };
+    const info = payload && typeof payload === 'object' ? payload : {};
+    const png = typeof info.png === 'string' ? info.png : '';
+    const prefix = 'data:image/png;base64,';
+    if (!png.startsWith(prefix)) return { ok: false, error: 'invalid png payload' };
+    const base64 = png.slice(prefix.length);
+    if (!base64 || base64.length > LISTENING_EXPORT_MAX_BASE64) return { ok: false, error: 'image too large' };
+    let buffer;
+    try {
+      buffer = Buffer.from(base64, 'base64');
+    } catch {
+      return { ok: false, error: 'invalid base64' };
+    }
+    if (
+      buffer.length < 8 ||
+      buffer[0] !== 0x89 ||
+      buffer[1] !== 0x50 ||
+      buffer[2] !== 0x4e ||
+      buffer[3] !== 0x47
+    ) {
+      return { ok: false, error: 'invalid png' };
+    }
+    const cleanPart = (value, fallback) =>
+      String(value || '')
+        .replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 60) || fallback;
+    const now = new Date();
+    const datePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+    const defaultName = `桌宠歌词卡片-${cleanPart(info.song, '当前歌曲')}-${datePart}.png`;
+    let baseDir = '';
+    try {
+      baseDir = app.getPath('pictures');
+    } catch {
+      baseDir = '';
+    }
+    if (!baseDir || !fs.existsSync(baseDir)) {
+      try {
+        baseDir = app.getPath('documents');
+      } catch {
+        baseDir = app.getPath('home');
+      }
+    }
+    try {
+      const result = await dialog.showSaveDialog(playbackControlsWin, {
+        title: '保存歌词卡片',
+        defaultPath: path.join(baseDir, defaultName),
+        buttonLabel: '保存',
+        filters: [{ name: 'PNG 图片', extensions: ['png'] }],
+      });
+      if (result.canceled || !result.filePath) return { ok: true, canceled: true };
+      let filePath = result.filePath;
+      if (!/\.png$/i.test(filePath)) filePath = `${filePath}.png`;
+      await fs.promises.writeFile(filePath, buffer);
+      const filename = path.basename(filePath);
+      fileLog(`song card exported ${filename} bytes=${buffer.length}`);
+      return { ok: true, filePath, filename };
+    } catch (error) {
+      const message = String((error && error.message) || error);
+      fileLog(`song card export failed ${message}`);
+      return { ok: false, error: message };
+    }
+  };
+  ipcMain.handle('desktop-controls:export-song-card', onExportSongCard);
+
   const onPlaybackControlsContextMenu = (event) => {
     if (!isPlaybackControlsSender(event)) return;
     if (!playbackControlsWin || playbackControlsWin.isDestroyed()) return;
     const menu = Menu.buildFromTemplate([
+      {
+        label: '生成歌词卡片…',
+        enabled: Boolean(lastKnownSnapshot && lastKnownSnapshot.song && lastKnownSnapshot.state !== 'stopped'),
+        click: () => {
+          fileLog('controls context export-card');
+          sendToPlaybackControls('desktop-controls:export-card-request', {});
+        },
+      },
+      {
+        label: '播放队列…',
+        click: () => {
+          if (!queuePanel.open) openQueuePanel();
+        },
+      },
+      { type: 'separator' },
       {
         label: '恢复默认尺寸',
         click: () => {
@@ -3594,6 +4149,12 @@ module.exports = function activate(api) {
           ok: false,
           message: String(info.message || '调整播放进度失败'),
         });
+      } else if (action === 'volume' || action === 'mute') {
+        sendToPlaybackControls('desktop-controls:feedback', {
+          action,
+          ok: false,
+          message: String(info.message || (action === 'volume' ? '调整音量失败' : '切换静音失败')),
+        });
       } else {
         sendToPlaybackControls('desktop-controls:feedback', {
           action,
@@ -3616,6 +4177,11 @@ module.exports = function activate(api) {
       playbackDetails.liked = info.liked === true;
       playbackDetails.canLike = likeReady && info.canLike !== false;
       if (LOOP_MODES.includes(info.loopMode)) playbackDetails.loopMode = info.loopMode;
+      if (info.volume !== undefined && Number.isFinite(Number(info.volume))) {
+        playbackDetails.volume = Math.min(1, Math.max(0, Number(info.volume)));
+      }
+      if (typeof info.muted === 'boolean') playbackDetails.muted = info.muted;
+      if (info.queue && typeof info.queue === 'object') playbackDetails.queue = normalizeQueueSummary(info.queue);
       playbackDetails.updatedAt = Date.now();
       updatePlaybackControlsUI(lastKnownSnapshot, true);
       return { ok: true };
@@ -3669,6 +4235,37 @@ module.exports = function activate(api) {
       });
       return { ok: true };
     }
+    if (action === 'volume') {
+      if (info.volume !== undefined && Number.isFinite(Number(info.volume))) {
+        playbackDetails.volume = Math.min(1, Math.max(0, Number(info.volume)));
+      }
+      if (typeof info.muted === 'boolean') playbackDetails.muted = info.muted;
+      playbackDetails.updatedAt = Date.now();
+      updatePlaybackControlsUI(lastKnownSnapshot, true);
+      return { ok: true };
+    }
+    if (action === 'mute') {
+      if (typeof info.muted === 'boolean') playbackDetails.muted = info.muted;
+      if (info.volume !== undefined && Number.isFinite(Number(info.volume))) {
+        playbackDetails.volume = Math.min(1, Math.max(0, Number(info.volume)));
+      }
+      playbackDetails.updatedAt = Date.now();
+      const percent =
+        playbackDetails.volume === null ? null : Math.round(playbackDetails.volume * 100);
+      sendToPlaybackControls('desktop-controls:feedback', {
+        action,
+        ok: true,
+        muted: playbackDetails.muted,
+        message: playbackDetails.muted
+          ? '已静音'
+          : percent === null
+            ? '已恢复声音'
+            : `已恢复声音 · ${percent}%`,
+      });
+      updatePlaybackControlsUI(lastKnownSnapshot, true);
+      fileLog(`playback action result action=mute muted=${playbackDetails.muted}`);
+      return { ok: true };
+    }
     return { ok: true };
   });
 
@@ -3707,6 +4304,50 @@ module.exports = function activate(api) {
       fileLog(`playback loop mode synced mode=${info.loopMode}`);
     }
     return { ok: true };
+  });
+
+  // 0.9.10：Folia 音量变化同步（含 Folia 自带音量条或系统媒体键）。
+  api.rpc.handle('playback-volume-sync', (payload) => {
+    rpcReady = true;
+    const info = payload && typeof payload === 'object' ? payload : {};
+    let changed = false;
+    if (info.volume !== undefined && Number.isFinite(Number(info.volume))) {
+      const volume = Math.min(1, Math.max(0, Number(info.volume)));
+      if (playbackDetails.volume === null || Math.abs(playbackDetails.volume - volume) > 0.001) {
+        playbackDetails.volume = volume;
+        changed = true;
+      }
+    }
+    if (typeof info.muted === 'boolean' && playbackDetails.muted !== info.muted) {
+      playbackDetails.muted = info.muted;
+      changed = true;
+    }
+    if (changed) {
+      playbackDetails.updatedAt = Date.now();
+      updatePlaybackControlsUI(lastKnownSnapshot, true);
+    }
+    return { ok: true };
+  });
+
+  // 0.9.10：Folia 播放队列变化（切歌 / 打乱 / 增删）同步到「下一首预告」与队列面板。
+  api.rpc.handle('playback-queue-sync', (payload) => {
+    rpcReady = true;
+    const info = payload && typeof payload === 'object' ? payload : {};
+    const queue = info.queue && typeof info.queue === 'object' ? info.queue : null;
+    if (!queue) return { ok: true, ignored: true };
+    playbackDetails.queue = normalizeQueueSummary(queue);
+    if (queuePanel.open) {
+      applyQueuePanelSnapshot(queue);
+      pushPlaybackQueuePanel();
+    }
+    updatePlaybackControlsUI(lastKnownSnapshot, true);
+    return { ok: true };
+  });
+
+  // 0.9.10：client 返回播放队列读取 / 点歌结果。
+  api.rpc.handle('queue-action-result', (payload) => {
+    rpcReady = true;
+    return handleQueueActionResult(payload);
   });
 
   // 0.9.7：client.mjs 探测 platform.raw 能力并回传；歌单读取 / 加入歌单结果也由此通道返回。
@@ -3938,6 +4579,8 @@ module.exports = function activate(api) {
     playbackLikeVerifyTimer = null;
     invalidatePlaylistRequests();
     playlistPanel = createPlaylistPanelState();
+    invalidateQueueRequests();
+    queuePanel = createQueuePanelState();
     lastGazeKey = '';
     const positionSavePending = Boolean(savePositionTimer);
     clearTimeout(savePositionTimer);
@@ -3994,6 +4637,11 @@ module.exports = function activate(api) {
     }
     try {
       ipcMain.removeListener('desktop-controls:context-menu', onPlaybackControlsContextMenu);
+    } catch {
+      // 忽略
+    }
+    try {
+      ipcMain.removeHandler('desktop-controls:export-song-card');
     } catch {
       // 忽略
     }

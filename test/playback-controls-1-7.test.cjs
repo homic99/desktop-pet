@@ -106,7 +106,7 @@ test('迷你播放器新能力接线：播放模式、全屏自动隐藏与设�
   for (const token of [
     'PLAYBACK_CONTROLS_BEAT_MS = 60',
     'PET_REACTION_KINDS',
-    "PLAYBACK_ACTIONS = ['previous', 'next', 'toggle', 'play', 'pause', 'shuffle', 'loop-next', 'seek', 'like']",
+    "PLAYBACK_ACTIONS = ['previous', 'next', 'toggle', 'play', 'pause', 'shuffle', 'loop-next', 'seek', 'like', 'volume', 'mute']",
     'const LOOP_MODES = [\'off\', \'all\', \'one\'];',
     'function playbackLoopLabel',
     'function triggerPetReaction',
@@ -164,7 +164,7 @@ test('迷你播放器新能力接线：播放模式、全屏自动隐藏与设�
 
   const manifest = JSON.parse(read('mod.json'));
   assert.ok(manifest.description.length <= 600, `mod.json 简介超过 600 字上限：${manifest.description.length}`);
-  for (const token of ['25 项配置', '旋转取色封面', '单行歌词兜底', '节拍频谱', '滚轮 ±5 秒', '双击封面彩蛋', '顺序·列表循环·单曲循环', '全屏时自动隐藏']) {
+  for (const token of ['27 项配置', '旋转取色封面', '单行歌词兜底', '节拍频谱', '滚轮 ±5 秒', '双击封面彩蛋', '顺序·列表循环·单曲循环', '全屏时自动隐藏']) {
     assert.ok(manifest.description.includes(token), `mod.json 简介缺少新功能说明：${token}`);
   }
   for (const removed of ['天气', '里程碑', '今日已听', '切歌提示', '番茄钟', '喝水提醒', '久坐提醒']) {

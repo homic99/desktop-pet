@@ -28,7 +28,7 @@ test('mod.json 符合同一个 Folia 2 模组包规范', () => {
     assert.ok(manifest.description.includes(`\n${section}`), `mod.json 描述缺少分段 ${section}`);
   }
   for (const token of [
-    '3D 噜噜', 'Q 版', '自定义', 'PNG', '25 项配置', '歌单', 'toast',
+    '3D 噜噜', 'Q 版', '自定义', 'PNG', '27 项配置', '歌单', 'toast',
     '节拍律动', '氛围', '迷你播放器', '不访问麦克风', '陪伴天数', '听歌陪伴',
     '固定节拍', '摸摸头', '喂橘子', '泡澡',
   ]) {
