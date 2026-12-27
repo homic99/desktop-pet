@@ -949,7 +949,10 @@ module.exports = function activate(api) {
           win.showInactive();
         } else {
           win.hide();
-          hidePlaybackControls({ immediate: true });
+          // 常显迷你播放器独立于桌宠可见性：隐藏桌宠时仍保留迷你播放器与节拍柱。
+          if (!playbackControlsLib.isAlwaysVisibleMode(config.playbackControlsMode)) {
+            hidePlaybackControls({ immediate: true });
+          }
         }
       }
     }
@@ -1046,14 +1049,29 @@ module.exports = function activate(api) {
 
   function focusMainWindow() {
     try {
+      // 只选 Folia 自己的窗口：排除桌宠、设置中心、歌词与迷你播放器。
+      // 之前漏掉 playbackControlsWin，迷你播放器可见时会把焦点/恢复操作落在它身上，主窗口无法从托盘恢复。
       const candidates = BrowserWindow.getAllWindows().filter(
-        (item) => item && item !== win && item !== managerWin && item !== bubbleWin && !item.isDestroyed(),
+        (item) => item && !isOwnWindow(item) && !item.isDestroyed(),
       );
-      const target = candidates.find((item) => item.isVisible()) || candidates[0];
+      if (!candidates.length) return false;
+      const areaOf = (item) => {
+        try {
+          const bounds = item.getBounds();
+          return Math.max(0, Number(bounds.width) || 0) * Math.max(0, Number(bounds.height) || 0);
+        } catch {
+          return 0;
+        }
+      };
+      // 优先可见窗口，再选面积最大的（Folia 主窗口），避免聚焦到歌词等小浮窗。
+      const visible = candidates.filter((item) => item.isVisible() || item.isMinimized());
+      const pool = visible.length ? visible : candidates;
+      const target = pool.sort((a, b) => areaOf(b) - areaOf(a))[0];
       if (!target) return false;
       if (target.isMinimized()) target.restore();
       target.show();
       target.focus();
+      if (typeof target.moveTop === 'function') target.moveTop();
       return true;
     } catch (error) {
       api.log.warn('聚焦 Folia 主窗口失败', error);
@@ -2728,9 +2746,29 @@ module.exports = function activate(api) {
       detachFoliaWindowFullscreen(target);
       syncFoliaFullscreen();
     };
+    const logLifecycle = (state) => {
+      if (disposed) return;
+      fileLog(
+        `folia window ${state} petVisible=${Boolean(win && !win.isDestroyed() && win.isVisible())} configVisible=${config.visible} controlsVisible=${playbackControlsVisible}`,
+      );
+    };
+    const onShow = () => {
+      logLifecycle('show');
+      syncPlaybackControls({ force: true });
+    };
+    const onHide = () => logLifecycle('hide');
+    const onMinimize = () => logLifecycle('minimize');
+    const onRestore = () => {
+      logLifecycle('restore');
+      syncPlaybackControls({ force: true });
+    };
     try {
       target.on('enter-full-screen', onEnter);
       target.on('leave-full-screen', onLeave);
+      target.on('show', onShow);
+      target.on('hide', onHide);
+      target.on('minimize', onMinimize);
+      target.on('restore', onRestore);
       target.on('closed', onClosed);
       target.webContents.on('enter-html-full-screen', onEnterHtml);
       target.webContents.on('leave-html-full-screen', onLeaveHtml);
@@ -2740,6 +2778,10 @@ module.exports = function activate(api) {
           try {
             target.removeListener('enter-full-screen', onEnter);
             target.removeListener('leave-full-screen', onLeave);
+            target.removeListener('show', onShow);
+            target.removeListener('hide', onHide);
+            target.removeListener('minimize', onMinimize);
+            target.removeListener('restore', onRestore);
             target.removeListener('closed', onClosed);
             target.webContents.removeListener('enter-html-full-screen', onEnterHtml);
             target.webContents.removeListener('leave-html-full-screen', onLeaveHtml);
@@ -2903,15 +2945,13 @@ module.exports = function activate(api) {
   function updatePlaybackControlsVisibility(force = false) {
     if (disposed || !playbackControlsWin || playbackControlsWin.isDestroyed() || !playbackControlsReady) return;
     const now = Date.now();
-    const available = Boolean(
-      win &&
-        !win.isDestroyed() &&
-        win.isVisible() &&
-        config.visible &&
-        config.playbackControls &&
-        !config.locked &&
-        !playbackControlsFullscreenHidden,
-    );
+    const available = playbackControlsLib.isControlsAvailable({
+      enabled: config.playbackControls,
+      mode: config.playbackControlsMode,
+      fullscreen: playbackControlsFullscreenHidden,
+      petVisible: Boolean(win && !win.isDestroyed() && win.isVisible() && config.visible),
+      locked: config.locked,
+    });
     if (!available) {
       playbackControlsHideAt = 0;
       playbackControlsLastPlaying = false;
@@ -3771,14 +3811,10 @@ module.exports = function activate(api) {
     win.on('close', (event) => {
       if (disposed || isQuitting) return;
       event.preventDefault();
-      roamBlocked = true;
-      if (roamState) cancelRoam('hide');
-      config.visible = false;
-      if (win && !win.isDestroyed()) win.hide();
-      hidePlaybackControls({ immediate: true });
-      updateBubbleOverlay();
-      persistConfig();
-      broadcast(true);
+      // 桌宠没有关闭按钮，正常隐藏只走设置中心 / 右键开关。收到意外的窗口关闭请求时
+      // 只记录日志并保持现场，不再写 config.visible=false：此前一旦触发会把桌宠和
+      // 迷你播放器一起藏掉并持久化，下一次启动仍不可见，看起来像“桌宠没了、节拍柱也没了”。
+      fileLog('unexpected pet window close ignored (keeps visibility state)');
     });
 
     win.on('closed', () => {
