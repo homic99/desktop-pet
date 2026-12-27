@@ -9,15 +9,15 @@ const root = path.resolve(__dirname, '..');
 const read = (name) => fs.readFileSync(path.join(root, name), 'utf8');
 const playbackControls = require('../lib/playback-controls.cjs');
 
-test('常显迷你播放器独立于桌宠可见性：桌宠隐藏 / 锁定穿透 / Folia 托盘时仍显示', () => {
+test('隐藏桌宠时迷你播放器一起隐藏：常显也不能绕过桌宠可见性 / 锁定 / 全屏', () => {
   const base = { enabled: true, mode: 'always', fullscreen: false, petVisible: true, locked: false };
   assert.equal(playbackControls.isControlsAvailable(base), true);
-  assert.equal(playbackControls.isControlsAvailable({ ...base, petVisible: false }), true, '桌宠隐藏时常显播放器仍保留');
-  assert.equal(playbackControls.isControlsAvailable({ ...base, locked: true }), true, '桌宠锁定穿透不影响常显播放器');
+  assert.equal(playbackControls.isControlsAvailable({ ...base, petVisible: false }), false, '隐藏桌宠后常显播放器也必须隐藏');
+  assert.equal(playbackControls.isControlsAvailable({ ...base, locked: true }), false, '桌宠锁定穿透时隐藏播放器');
   assert.equal(playbackControls.isControlsAvailable({ ...base, fullscreen: true }), false, 'Folia 全屏仍自动隐藏');
   assert.equal(playbackControls.isControlsAvailable({ ...base, enabled: false }), false, '总开关关闭时隐藏');
 
-  // 非常显模式保持原有行为：跟随桌宠可见性、锁定穿透与全屏。
+  // auto / hover 与常显保持同一可见性门槛：跟随桌宠可见性与锁定穿透。
   assert.equal(playbackControls.isControlsAvailable({ ...base, mode: 'auto', petVisible: false }), false);
   assert.equal(playbackControls.isControlsAvailable({ ...base, mode: 'auto', locked: true }), false);
   assert.equal(playbackControls.isControlsAvailable({ ...base, mode: 'hover', petVisible: false }), false);
@@ -64,5 +64,6 @@ test('主进程接入：Folia 显示 / 从最小化恢复时重新同步迷你�
   const patchStart = main.indexOf('if (config.visible !== previous.visible)');
   const patchEnd = main.indexOf('if (config.size !== previous.size)', patchStart);
   const patchBody = main.slice(patchStart, patchEnd);
-  assert.ok(patchBody.includes('playbackControlsLib.isAlwaysVisibleMode(config.playbackControlsMode)'), '隐藏桌宠时仅在非常显模式立即关闭迷你播放器');
+  assert.ok(patchBody.includes('hidePlaybackControls({ immediate: true })'), '隐藏桌宠时应立即隐藏迷你播放器');
+  assert.ok(!patchBody.includes('isAlwaysVisibleMode(config.playbackControlsMode)'), '不能因常显模式跳过隐藏迷你播放器');
 });

@@ -949,10 +949,8 @@ module.exports = function activate(api) {
           win.showInactive();
         } else {
           win.hide();
-          // 常显迷你播放器独立于桌宠可见性：隐藏桌宠时仍保留迷你播放器与节拍柱。
-          if (!playbackControlsLib.isAlwaysVisibleMode(config.playbackControlsMode)) {
-            hidePlaybackControls({ immediate: true });
-          }
+          // 隐藏桌宠时迷你播放器与节拍柱一起隐藏，即使常显模式也不单独悬浮。
+          hidePlaybackControls({ immediate: true });
         }
       }
     }

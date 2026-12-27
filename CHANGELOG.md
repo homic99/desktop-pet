@@ -5,10 +5,10 @@
 ## 0.9.10 关闭到托盘 / 托盘恢复修复批（2026-12-27，版本号不变，仅本机版）
 
 - **问题排查**：实测 Folia 标题栏关闭按钮走 `CLOSE_TO_TRAY` → `hideMainWindow()`，主窗口隐藏到托盘但音频元素继续播放、节拍采样保持约 20Hz；没有发现关闭动作本身会停音或停节拍。真正会导致“桌宠在、但迷你播放器和节拍柱都不见了”的是 `playbackControlsMode=always` 仍要求桌宠窗口可见：一旦 `config.visible=false`（隐藏桌宠或异常关闭持久化），迷你播放器会被连带隐藏；另外 `focusMainWindow()` 未排除迷你播放器窗口，从托盘 / 双击桌宠 / 迷你播放器封面恢复主窗口时可能聚焦错窗口。
-- **常显迷你播放器与桌宠可见性解耦**：`lib/playback-controls.cjs` 新增 `isControlsAvailable()`，`always` 模式不再依赖桌宠可见性、`locked` 穿透或窗口显示状态（仍尊重总开关与 Folia 全屏自动隐藏），隐藏桌宠或桌宠配置为隐藏时迷你播放器与节拍柱继续显示；`auto` / `hover` 模式行为不变。
+- **隐藏桌宠时迷你播放器同步隐藏**：`isControlsAvailable()` 恢复以桌宠可见性、`locked` 与总开关为门槛，`always` 常显模式只负责不按悬浮 / 播放状态自动淡出，不再绕过桌宠可见性；`applyPatch` 在隐藏桌宠时无条件立即隐藏迷你播放器与节拍柱，重新显示桌宠后再恢复。Folia 关闭到托盘时桌宠仍可见，因此常显迷你播放器仍保留。
 - **托盘恢复可靠性**：`focusMainWindow()` 用 `isOwnWindow()` 排除桌宠、设置中心、歌词、迷你播放器等全部自有窗口，并优先按窗口面积选择 Folia 主窗口；Folia 主窗口 `show` / `restore` 时立即重新同步迷你播放器并写入 `folia window show|hide|minimize|restore` 生命周期日志，便于追踪托盘事件。
 - **防止意外关闭永久隐藏桌宠**：桌宠窗口 `close` 事件不再写 `config.visible=false` / `hidePlaybackControls` / `persistConfig()`，只记录 `unexpected pet window close ignored` 并阻止关闭，避免异常关闭请求把桌宠和迷你播放器一起持久化隐藏到下次启动。
-- **验证**：新增 `test/tray-close-recovery.test.cjs`（4 项），全量 **209/209 通过**；本机 Folia 0.8.4 真机验证：关闭主窗口后桌宠 / 迷你播放器可见、音频继续、102 根节拍柱保持亮起；`open-folia` 可从隐藏托盘恢复主窗口；`config.visible=false` 重启后迷你播放器仍显示且节拍柱活跃。实验时设置了 `BACKGROUND_THROTTLING=true / CLOSE_TO_TRAY=true / HIDE_TASKBAR_ICON=true` 与 `playbackControlsMode=always`。
+- **验证**：`test/tray-close-recovery.test.cjs` 更新为“隐藏桌宠 → 常显播放器也隐藏”，全量 **209/209 通过**；本机 Folia 0.8.4 真机验证：隐藏 / 重新显示桌宠时迷你播放器同步隐藏 / 恢复，关闭 Folia 主窗口到托盘后桌宠、迷你播放器与节拍柱保持可见。
 
 ## 0.9.10 P1/P2 新能力批（2026-12-27，版本号不变，仅本机版）
 
