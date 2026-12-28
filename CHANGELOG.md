@@ -1,6 +1,14 @@
 # 更新日志
 
-本文件记录「桌面宠物」模组的版本变更；当前最新版本为 **0.9.11**（Folia 模组市场正式发布复审修复 + 0.9.10 之后的本地功能批）。本次复审处理了 `desktop-pet:get-cover` 停用清理与封面联网域名 / 重定向 / 流式大小限制两项，并补充回归测试；模组市场提交 issue #487 的版本字段更新为 `v0.9.11` 后等待 CI 复查。
+本文件记录「桌面宠物」模组的版本变更；当前最新版本为 **0.9.12**（晚启用节拍采样兜底修复）。本次修复解决桌宠在 Folia 建好播放音频图之后才启用 / 重载时，节拍小柱与节拍律动一直不显示的问题；模组市场提交 issue #487 的版本字段更新为 `v0.9.12` 后等待 CI 复查。
+
+## 0.9.12 晚启用节拍采样兜底修复（2026-12-28）
+
+- **问题与根因**：Folia 在首次 `audio.play()` 成功后才创建 `AudioContext` 与播放链 `AnalyserNode`（2048 / smoothing 0.6）并 `connect(destination)`；`client.mjs` 的节拍采样原先进仅靠包一层 `AudioNode.prototype.connect` 捕获该连接。若桌宠在 Folia 已经开始播放之后才启用、重载或重新启用，钩子安装晚于建图，`analysers` 集合一直为空，没有 `beat-frame` 上报，主进程 `beatEngine` 不活跃，迷你播放器节拍小柱和节拍律动因此隐藏。
+- **兜底采样**：`client.mjs` 的 `installBeatTap()` 在原生分析器为空时，周期性发现本页正在播放的 Folia `<audio>`（未暂停 / 未结束、`readyState >= 2`、时长不少于 5 秒以排除短提示音），通过 `captureStream() → MediaStreamAudioSourceNode → AnalyserNode` 接入独立 `AudioContext` 采样，复用原有频段 / RMS 计算与 `beat-frame` 上报。分析器只读、不连接 `destination`，不会重复播放 Folia 音频；不访问麦克风、不新增权限、不联网。
+- **生命周期与降级**：暂停、结束、音轨结束或元素移除时立即停止对应捕获；单次最多保留 6 路活跃声部；若兜底 `AudioContext` 被自动播放策略挂起，在下次指针 / 键盘操作时尝试恢复；环境不支持 `captureStream` 时安全降级为空帧。原生播放图的 `AnalyserNode` 一旦出现（宿主重建音频图或新播放图连接），立即释放全部 `captureStream` 兜底并关闭兜底 `AudioContext`，避免双份采样；桌宠卸载时停止全部音轨、断开 source、关闭上下文、移除事件监听并还原原型钩子。
+- **测试**：`test/beat-tap-audio-graph.test.cjs` 新增 4 项测试（晚启用兜底采样上报非零节拍帧、原生图恢复后释放兜底并在断开后重新接管、只采样当前活跃长音频并忽略暂停声部 / 短提示音、不支持 `captureStream` 时安全降级）；全量 **219/219 通过**，运行时脚本 `node --check` 通过。
+- **真机验证**：本机 Folia 0.8.4 播放中禁用再启用 v0.9.12（钩子晚于建图）：`nativeAnalysers=0`、`fallbackAnalysers=1`、`fallbackBackend=audio-capture-stream`，采样帧 / 上报 / 节拍计数持续增长且 `lastError` 为空；迷你播放器 `beat.active=true`、节拍频谱激活，截图确认底部节拍小柱恢复显示。
 
 ## 0.9.11 正式发布复审修复（2026-12-28）
 

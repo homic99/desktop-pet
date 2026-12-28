@@ -518,6 +518,8 @@ export default async function activate(folium) {
   // Folia 播放音频图末段固定为「… → 均衡器 → 音效链 → 淡入淡出 → 音量 → Analyser(fftSize=2048, smoothing=0.6) → destination」。
   // 我们只包一层 AudioNode.prototype.connect / disconnect 记录并跟踪 Folia 实际播放链的 Analyser，
   // 不改变音频路由；以 20Hz 读取频段能量与 RMS 上报主进程，不访问麦克风、不联网。
+  // 若桌宠启用/重载晚于 Folia 建图（钩子错过当时已经 connect 的 Analyser），则退回捕获本页
+  // Folia 自身正在播放的 <audio> 元素输出到独立 Analyser（不接 destination，不产生重复声音）。
   function installBeatTap() {
     if (typeof window === 'undefined' || typeof window.AudioNode !== 'function') return () => {};
     const proto = window.AudioNode.prototype;
@@ -527,6 +529,10 @@ export default async function activate(folium) {
     const hasPrevDisconnect = typeof prevDisconnect === 'function';
     const analysers = new Set();
     const buffers = new WeakMap();
+    // 原生图漏抓时的兜底：Folia 页面内正在播放的 <audio> → MediaStreamSource → Analyser。
+    const fallbackEntries = new Map();
+    let fallbackCtx = null;
+    let fallbackScanAt = 0;
     // 只记录宿主的连接关系，用来识别 Folia 实际播放图（而不是按 fftSize 乱抓分析器）。
     const incomingEdges = new WeakMap();
     const outgoingEdges = new WeakMap();
@@ -534,6 +540,9 @@ export default async function activate(folium) {
       hooked: false,
       hookedAt: 0,
       analysers: 0,
+      nativeAnalysers: 0,
+      fallbackAnalysers: 0,
+      fallbackBackend: '',
       frames: 0,
       sent: 0,
       beats: 0,
@@ -546,9 +555,15 @@ export default async function activate(folium) {
     let lastSentZero = true;
     let tickCount = 0;
 
+    function syncTapStats() {
+      tap.nativeAnalysers = analysers.size;
+      tap.fallbackAnalysers = fallbackEntries.size;
+      tap.analysers = tap.nativeAnalysers + tap.fallbackAnalysers;
+    }
+
     try {
       window.__foliaPetBeatTap = tap;
-      window.__foliaPetBeatDebug = () => ({ ...tap, analysers: analysers.size });
+      window.__foliaPetBeatDebug = () => ({ ...tap });
     } catch {
       // 调试接口失败不影响采样
     }
@@ -660,7 +675,179 @@ export default async function activate(folium) {
       if (!analyser) return;
       if (analysers.delete(analyser)) {
         buffers.delete(analyser);
-        tap.analysers = analysers.size;
+        syncTapStats();
+      }
+    }
+
+    function closeFallbackContext() {
+      const ctx = fallbackCtx;
+      fallbackCtx = null;
+      if (!ctx || ctx.state === 'closed' || typeof ctx.close !== 'function') return;
+      try {
+        const pending = ctx.close();
+        if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+      } catch {
+        // 关闭失败不影响卸载
+      }
+    }
+
+    function releaseFallbackEntry(audio) {
+      const entry = fallbackEntries.get(audio);
+      if (!entry) return;
+      fallbackEntries.delete(audio);
+      try {
+        entry.source.disconnect();
+      } catch {
+        // 忽略断开失败
+      }
+      try {
+        const tracks = entry.stream && typeof entry.stream.getTracks === 'function'
+          ? entry.stream.getTracks()
+          : entry.track
+            ? [entry.track]
+            : [];
+        for (const track of tracks) track.stop();
+      } catch {
+        // 忽略停止失败
+      }
+      buffers.delete(entry.analyser);
+      syncTapStats();
+    }
+
+    function releaseAllMediaFallback() {
+      for (const audio of [...fallbackEntries.keys()]) releaseFallbackEntry(audio);
+      closeFallbackContext();
+      tap.fallbackBackend = '';
+      syncTapStats();
+    }
+
+    function resumeFallbackOnGesture() {
+      if (!fallbackCtx || fallbackCtx.state !== 'suspended' || typeof fallbackCtx.resume !== 'function') return;
+      try {
+        const pending = fallbackCtx.resume();
+        if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+      } catch {
+        // 忽略恢复失败
+      }
+    }
+
+    try {
+      if (typeof window.addEventListener === 'function') {
+        window.addEventListener('pointerdown', resumeFallbackOnGesture, true);
+        window.addEventListener('keydown', resumeFallbackOnGesture, true);
+      }
+    } catch {
+      // 忽略事件监听失败
+    }
+
+    function ensureFallbackContext() {
+      if (fallbackCtx && fallbackCtx.state !== 'closed') return fallbackCtx;
+      const Ctor =
+        (typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext)) || null;
+      if (typeof Ctor !== 'function') return null;
+      try {
+        fallbackCtx = new Ctor();
+      } catch (error) {
+        fallbackCtx = null;
+        tap.lastError = String((error && error.message) || error);
+        return null;
+      }
+      if (fallbackCtx.state === 'suspended') resumeFallbackOnGesture();
+      return fallbackCtx;
+    }
+
+    function isActiveMediaAudio(audio) {
+      if (!audio || audio.paused || audio.ended) return false;
+      if (typeof audio.readyState === 'number' && audio.readyState < 2) return false;
+      if (!(audio.currentSrc || audio.src)) return false;
+      const duration = Number(audio.duration);
+      // Folia 的播放音频是完整歌曲（或长音频）；排除其他模组/提示音的短音效。
+      if (Number.isFinite(duration) && duration > 0 && duration < 5) return false;
+      return true;
+    }
+
+    function captureAudioElement(audio, ctx) {
+      if (typeof audio.captureStream !== 'function') {
+        tap.fallbackBackend = 'unavailable';
+        return null;
+      }
+      let stream = null;
+      try {
+        stream = audio.captureStream();
+      } catch (error) {
+        tap.lastError = String((error && error.message) || error);
+        return null;
+      }
+      const tracks =
+        stream && typeof stream.getAudioTracks === 'function' ? stream.getAudioTracks() : [];
+      const track = tracks && tracks[0];
+      if (!stream || !track) return null;
+      let source = null;
+      let analyser = null;
+      try {
+        source = ctx.createMediaStreamSource(stream);
+        analyser = ctx.createAnalyser();
+        analyser.fftSize = 2048;
+        analyser.smoothingTimeConstant = 0.6;
+        // 仅分析，不连到 destination：不会把 Folia 的音频再播一遍。
+        source.connect(analyser);
+      } catch (error) {
+        tap.lastError = String((error && error.message) || error);
+        try {
+          if (source && typeof source.disconnect === 'function') source.disconnect();
+        } catch {
+          // 忽略清理失败
+        }
+        try {
+          for (const item of typeof stream.getTracks === 'function' ? stream.getTracks() : tracks) {
+            item.stop();
+          }
+        } catch {
+          // 忽略清理失败
+        }
+        return null;
+      }
+      fallbackEntries.set(audio, { audio, stream, track, source, analyser });
+      tap.fallbackBackend = 'audio-capture-stream';
+      tap.hooked = true;
+      tap.hookedAt = tap.hookedAt || Date.now();
+      while (fallbackEntries.size > 6) {
+        const oldest = fallbackEntries.keys().next().value;
+        if (oldest === undefined || oldest === audio) break;
+        releaseFallbackEntry(oldest);
+      }
+      syncTapStats();
+      return fallbackEntries.get(audio);
+    }
+
+    function syncMediaFallback() {
+      if (typeof document === 'undefined' || !document || typeof document.querySelectorAll !== 'function') {
+        return;
+      }
+      let audios = [];
+      try {
+        audios = Array.from(document.querySelectorAll('audio'));
+      } catch {
+        return;
+      }
+      const connected = new Set(audios);
+      for (const [audio, entry] of [...fallbackEntries]) {
+        const gone = typeof audio.isConnected === 'boolean' ? !audio.isConnected : !connected.has(audio);
+        if (gone || !entry.track || entry.track.readyState === 'ended' || !isActiveMediaAudio(audio)) {
+          releaseFallbackEntry(audio);
+        }
+      }
+      const active = audios.filter(isActiveMediaAudio);
+      if (!active.length) return;
+      const ctx = ensureFallbackContext();
+      if (!ctx) {
+        tap.fallbackBackend = 'unavailable';
+        return;
+      }
+      if (ctx.state === 'suspended') resumeFallbackOnGesture();
+      for (const audio of active) {
+        if (fallbackEntries.has(audio)) continue;
+        captureAudioElement(audio, ctx);
       }
     }
 
@@ -688,9 +875,11 @@ export default async function activate(folium) {
               releaseAnalyser(oldest);
             }
             analysers.add(this);
+            // 原生播放图已恢复，立即释放 captureStream 兜底，避免双份采样与额外 AudioContext。
+            releaseAllMediaFallback();
             tap.hooked = true;
             tap.hookedAt = tap.hookedAt || Date.now();
-            tap.analysers = analysers.size;
+            syncTapStats();
           }
         }
       } catch (error) {
@@ -852,6 +1041,33 @@ export default async function activate(folium) {
           tap.lastError = String((error && error.message) || error);
         }
       }
+      if (analysers.size > 0) {
+        // 原生播放图可用时绝不再保留兜底采样。
+        if (fallbackEntries.size) releaseAllMediaFallback();
+      } else {
+        // 钩子安装晚于 Folia 建图时，周期性发现本页正在播放的 Folia <audio> 并兜底接管。
+        if (now - fallbackScanAt >= 200) {
+          fallbackScanAt = now;
+          syncMediaFallback();
+        }
+        for (const entry of [...fallbackEntries.values()]) {
+          if (!fallbackEntries.has(entry.audio)) continue;
+          if (!isActiveMediaAudio(entry.audio) || (entry.track && entry.track.readyState === 'ended')) {
+            releaseFallbackEntry(entry.audio);
+            continue;
+          }
+          try {
+            const frame = readAnalyser(entry.analyser, now);
+            if (!frame) {
+              releaseFallbackEntry(entry.audio);
+              continue;
+            }
+            if (!best || frame.rms + frame.bass > best.rms + best.bass) best = frame;
+          } catch (error) {
+            tap.lastError = String((error && error.message) || error);
+          }
+        }
+      }
       if (!best) best = { bass: 0, mid: 0, high: 0, rms: 0, at: now };
       tap.lastFrame = best;
       const energetic = best.rms > 0.015 || best.bass > 0.03 || best.mid > 0.06;
@@ -885,11 +1101,21 @@ export default async function activate(folium) {
     const timer = setInterval(sample, 50);
 
     return () => {
+      if (disposed) return;
       disposed = true;
       if (timer) clearInterval(timer);
+      releaseAllMediaFallback();
       analysers.clear();
-      tap.analysers = 0;
+      syncTapStats();
       tap.hooked = false;
+      try {
+        if (typeof window.removeEventListener === 'function') {
+          window.removeEventListener('pointerdown', resumeFallbackOnGesture, true);
+          window.removeEventListener('keydown', resumeFallbackOnGesture, true);
+        }
+      } catch {
+        // 忽略事件监听清理失败
+      }
       try {
         if (proto.connect === patchedConnect) proto.connect = prevConnect;
       } catch {

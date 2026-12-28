@@ -87,11 +87,91 @@ function makeFoliaChain(NativeNode, ctx, options = {}) {
   return { filter, shaper, compressor, analyser };
 }
 
-async function activateTap() {
+function makeCaptureAudio(options = {}) {
+  const audio = {
+    paused: options.paused ?? false,
+    ended: false,
+    readyState: options.readyState ?? 4,
+    duration: options.duration ?? 180,
+    currentSrc: options.currentSrc ?? 'https://m801.music.126.net/song.mp3',
+    src: '',
+    isConnected: true,
+    captures: [],
+  };
+  if (options.captureStream !== false) {
+    audio.captureStream = function captureStream() {
+      const track = {
+        readyState: 'live',
+        stopCount: 0,
+        stop() {
+          this.readyState = 'ended';
+          this.stopCount += 1;
+        },
+      };
+      const stream = {
+        track,
+        getAudioTracks() {
+          return [track];
+        },
+        getTracks() {
+          return [track];
+        },
+      };
+      audio.captures.push({ stream, track });
+      return stream;
+    };
+  }
+  return audio;
+}
+
+function makeFallbackAudioContextClass(NativeAudioNode) {
+  function FakeAudioContext() {
+    this.destination = {};
+    this.state = 'running';
+    this.sampleRate = 48000;
+    this.closed = false;
+    this.analysers = [];
+    this.sources = [];
+    FakeAudioContext.instances.push(this);
+  }
+  FakeAudioContext.instances = [];
+  FakeAudioContext.prototype.createMediaStreamSource = function createMediaStreamSource(stream) {
+    const source = new NativeAudioNode(this, { stream, kind: 'media-source' });
+    this.sources.push(source);
+    return source;
+  };
+  FakeAudioContext.prototype.createAnalyser = function createAnalyser() {
+    const analyser = makeAnalyser(NativeAudioNode, this);
+    this.analysers.push(analyser);
+    return analyser;
+  };
+  FakeAudioContext.prototype.resume = function resume() {
+    this.state = 'running';
+    return Promise.resolve();
+  };
+  FakeAudioContext.prototype.close = function close() {
+    this.state = 'closed';
+    this.closed = true;
+    return Promise.resolve();
+  };
+  return FakeAudioContext;
+}
+
+async function activateTap(options = {}) {
   const NativeAudioNode = FakeAudioNode;
   const originalConnect = NativeAudioNode.prototype.connect;
   const originalDisconnect = NativeAudioNode.prototype.disconnect;
-  global.window = { AudioNode: NativeAudioNode };
+  global.window = { AudioNode: NativeAudioNode, ...(options.window || {}) };
+  if (Array.isArray(options.audios)) {
+    global.document = {
+      querySelectorAll(selector) {
+        if (selector !== 'audio') return [];
+        return options.audios.filter((audio) => audio.isConnected !== false);
+      },
+    };
+  } else {
+    delete global.document;
+  }
 
   const rpcCalls = [];
   let dispose = null;
@@ -150,6 +230,7 @@ function teardown(env) {
     if (typeof env.dispose === 'function') env.dispose();
   } finally {
     delete global.window;
+    delete global.document;
   }
 }
 
@@ -255,4 +336,120 @@ test('其他模组后包 connect 时，桌宠卸载后停止采样且最终能�
   const node = new env.NativeAudioNode(ctx, {});
   node.connect(ctx.destination);
   assert.equal(proto.connect, env.originalConnect, '外层还原后应自动摘除已停用的桌宠包装');
+});
+
+test('桌宠晚于 Folia 建播放图启用时，captureStream 兜底采样并能上报节拍帧', async (t) => {
+  const FakeAudioContext = makeFallbackAudioContextClass(FakeAudioNode);
+  const audio = makeCaptureAudio();
+  const env = await activateTap({ window: { AudioContext: FakeAudioContext }, audios: [audio] });
+  t.after(() => teardown(env));
+
+  const tap = global.window.__foliaPetBeatTap;
+  assert.equal(tap.nativeAnalysers, 0, '晚启用时拿不到已经建好的原生分析器');
+  await wait(140);
+
+  assert.equal(tap.hooked, true, '兜底捕获应视为已接上节拍采样');
+  assert.equal(tap.fallbackBackend, 'audio-capture-stream');
+  assert.equal(tap.fallbackAnalysers, 1);
+  assert.equal(tap.analysers, 1);
+  assert.equal(audio.captures.length, 1);
+  assert.equal(FakeAudioContext.instances.length, 1);
+  const ctx = FakeAudioContext.instances[0];
+  const analyser = ctx.analysers[0];
+  assert.ok(analyser.reads > 0, '兜底分析器应由定时器持续读取');
+  assert.equal(analyser.outgoing.size, 0, '兜底分析器不应连接 destination，不能重复播放声音');
+  assert.equal(ctx.sources.length, 1);
+  assert.ok(
+    env.rpcCalls.some((item) => item.name === 'beat-frame' && item.args[0].rms > 0),
+    '兜底采样应上报非零节拍帧',
+  );
+  assert.equal(tap.lastError, '');
+
+  env.dispose();
+  assert.equal(audio.captures[0].track.readyState, 'ended', '卸载时应停止音频流捕获');
+  assert.deepEqual(audio.captures[0].track.stopCount, 1);
+  assert.equal(ctx.closed, true, '卸载时应关闭兜底 AudioContext');
+});
+
+test('原生播放图恢复后立即释放兜底；原生图断开后能重新接管', async (t) => {
+  const FakeAudioContext = makeFallbackAudioContextClass(FakeAudioNode);
+  const audio = makeCaptureAudio();
+  const env = await activateTap({ window: { AudioContext: FakeAudioContext }, audios: [audio] });
+  t.after(() => teardown(env));
+
+  const tap = global.window.__foliaPetBeatTap;
+  assert.equal(FakeAudioContext.instances.length, 0, '没有兜底需求时不应创建 AudioContext');
+  await wait(140);
+  assert.equal(tap.fallbackAnalysers, 1);
+  const fallbackCtx = FakeAudioContext.instances[0];
+
+  const ctx = makeContext();
+  const chain = makeFoliaChain(env.NativeAudioNode, ctx);
+  assert.equal(tap.nativeAnalysers, 1);
+  assert.equal(tap.fallbackAnalysers, 0, '原生分析器接管后应立即释放兜底');
+  assert.equal(tap.analysers, 1, '同一时刻只保留一份采样来源');
+  assert.equal(audio.captures[0].track.readyState, 'ended', '兜底音频捕获应停止');
+  assert.equal(fallbackCtx.closed, true, '兜底 AudioContext 应关闭');
+  const reads = chain.analyser.reads;
+  await wait(90);
+  assert.ok(chain.analyser.reads > reads, '原生分析器应继续采样');
+
+  chain.analyser.disconnect();
+  assert.equal(tap.analysers, 0, '原生分析器断开后立即归零');
+  await wait(260);
+  assert.equal(tap.fallbackAnalysers, 1, '原生图断开后应自动恢复 captureStream 兜底');
+  assert.equal(audio.captures.length, 2, '应为新一次兜底创建新的音频捕获');
+  assert.equal(FakeAudioContext.instances.length, 2);
+  assert.equal(FakeAudioContext.instances[1].closed, false);
+});
+
+test('兜底只采样当前正在播放的长音频，忽略暂停声部和短提示音', async (t) => {
+  const FakeAudioContext = makeFallbackAudioContextClass(FakeAudioNode);
+  const playingA = makeCaptureAudio({ paused: false, duration: 210 });
+  const pausedB = makeCaptureAudio({ paused: true, duration: 190 });
+  const shortSfx = makeCaptureAudio({ paused: false, duration: 1.2 });
+  const env = await activateTap({
+    window: { AudioContext: FakeAudioContext },
+    audios: [playingA, pausedB, shortSfx],
+  });
+  t.after(() => teardown(env));
+
+  const tap = global.window.__foliaPetBeatTap;
+  await wait(140);
+  assert.equal(tap.fallbackAnalysers, 1);
+  assert.equal(playingA.captures.length, 1);
+  assert.equal(pausedB.captures.length, 0, '暂停的备用声部不应创建捕获');
+  assert.equal(shortSfx.captures.length, 0, '短提示音不应被当作 Folia 歌曲采样');
+  const ctx = FakeAudioContext.instances[0];
+  const analyserA = ctx.analysers[0];
+  const readsA = analyserA.reads;
+
+  playingA.paused = true;
+  pausedB.paused = false;
+  await wait(260);
+
+  assert.equal(playingA.captures[0].track.readyState, 'ended', '暂停的旧声部应停止捕获');
+  assert.equal(analyserA.reads, readsA, '暂停的声部不应继续被读取');
+  assert.equal(pausedB.captures.length, 1, '切到另一路播放时应捕获新声部');
+  assert.equal(tap.fallbackAnalysers, 1, '同一时刻仅保留活跃声部的兜底');
+  assert.ok(ctx.analysers.length >= 2 && ctx.analysers[1].reads > 0, '新声部应被持续采样');
+});
+
+test('环境不支持 captureStream 时安全降级，不抛错也不创建假数据', async (t) => {
+  const FakeAudioContext = makeFallbackAudioContextClass(FakeAudioNode);
+  const audio = makeCaptureAudio({ captureStream: false });
+  const env = await activateTap({ window: { AudioContext: FakeAudioContext }, audios: [audio] });
+  t.after(() => teardown(env));
+
+  const tap = global.window.__foliaPetBeatTap;
+  await wait(140);
+  assert.equal(tap.fallbackBackend, 'unavailable');
+  assert.equal(tap.fallbackAnalysers, 0);
+  assert.equal(tap.nativeAnalysers, 0);
+  assert.equal(tap.analysers, 0);
+  assert.equal(tap.hooked, false);
+  assert.equal(tap.lastError, '');
+
+  env.dispose();
+  assert.equal(FakeAudioContext.instances[0].closed, true, '释放时仍应关闭为空创建的兜底上下文');
 });

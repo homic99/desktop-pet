@@ -351,7 +351,7 @@ test('主进程、设置中心、预加载、客户端与清单完整接通听�
   const main = [read('main.cjs'), read('main/cover-sync.cjs'), read('main/manager-ipc.cjs'), read('main/context-menu.cjs')].join('\n');
   for (const token of [
     "listeningLib = require('./lib/listening-stats.cjs')",
-    "const MOD_VERSION = '0.9.11'",
+    "const MOD_VERSION = '0.9.12'",
     'function observeListening',
     'function flushListening',
     'function managerListeningReport',
@@ -412,7 +412,7 @@ test('主进程、设置中心、预加载、客户端与清单完整接通听�
   assert.ok(client.includes("call('pet-command', 'manage-listening')"));
 
   const manifest = JSON.parse(read('mod.json'));
-  assert.equal(manifest.version, '0.9.11');
+  assert.equal(manifest.version, '0.9.12');
   assert.ok(manifest.description.includes('听歌陪伴'));
   assert.ok(manifest.description.includes('周报'));
   assert.ok(manifest.description.includes('只保存在本机') || manifest.description.includes('仅保存在本机') || manifest.description.includes('本地'));

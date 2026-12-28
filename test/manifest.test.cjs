@@ -20,7 +20,7 @@ test('mod.json 符合同一个 Folia 2 模组包规范', () => {
   assert.equal(manifest.folium, 2);
   assert.equal(manifest.id, 'desktop-pet');
   assert.equal(manifest.name, '桌面宠物');
-  assert.equal(manifest.version, '0.9.11');
+  assert.equal(manifest.version, '0.9.12');
   assert.equal(manifest.author, 'homic99');
   assert.equal(manifest.main, 'main.cjs');
   assert.ok(manifest.description.length <= 600, `mod.json 描述过长：${manifest.description.length} 字符`);
