@@ -81,7 +81,7 @@ test('优化 3b：桌宠右键可重置位置、迷你播放器右键可恢复�
     companionInfo: { label: '陪伴第 3 天' },
     nextSkin: 'lulu',
     nextSize: 160,
-    modVersion: '0.9.10',
+    modVersion: '0.9.11',
     skinLabel: (id) => id,
     outfitsLib: {},
     weatherMenuLabel: () => '',
@@ -115,7 +115,7 @@ test('优化 3b：桌宠右键可重置位置、迷你播放器右键可恢复�
   assert.ok(resetItem, '右键菜单应有「重置位置到右下角」');
   resetItem.click();
   assert.equal(resetCalls, 1);
-  assert.ok(menu.some((item) => item.label === '桌面宠物 v0.9.10'), '版本号应保持 0.9.10');
+  assert.ok(menu.some((item) => item.label === '桌面宠物 v0.9.11'), '版本号应保持 0.9.11');
 
   const main = read('main.cjs');
   assert.match(main, /const onPlaybackControlsContextMenu = \(event\) => \{/);

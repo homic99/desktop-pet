@@ -20,7 +20,7 @@ test('mod.json 符合同一个 Folia 2 模组包规范', () => {
   assert.equal(manifest.folium, 2);
   assert.equal(manifest.id, 'desktop-pet');
   assert.equal(manifest.name, '桌面宠物');
-  assert.equal(manifest.version, '0.9.10');
+  assert.equal(manifest.version, '0.9.11');
   assert.equal(manifest.author, 'homic99');
   assert.equal(manifest.main, 'main.cjs');
   assert.ok(manifest.description.length <= 600, `mod.json 描述过长：${manifest.description.length} 字符`);
@@ -111,6 +111,7 @@ test('M1/M2/M2.5/M3/M4/M5/M6 运行所需文件全部存在', () => {
     'lib/playlists.cjs',
     'lib/roam.cjs',
     'lib/cover-art.cjs',
+    'lib/cover-url.cjs',
     'lib/listening-stats.cjs',
     'lib/mood.cjs',
     'vendor/three.pet.min.js',

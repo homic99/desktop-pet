@@ -2,7 +2,7 @@
 
 住在 Folia 桌面上的透明互动桌宠：陪你听歌、散步、发呆，也会在你操作 Folia 时冒出小反应。
 
-- 当前版本：**0.9.10**
+- 当前版本：**0.9.11**
 - 适配宿主：**Folia >= 0.8.0**（Folium 2 清单，`contexts: ["main"]`）
 - 许可证：[MIT](LICENSE)
 - 仓库：<https://github.com/homic99/desktop-pet>
@@ -72,7 +72,7 @@
 - `contexts`：`["main"]`。
 - 不声明麦克风权限，不上传使用数据；所有配置与统计均保存在本机。
 - 会按需访问的网络地址：
-  - `https://music.163.com/`、`https://*.126.net/`：查询歌曲封面与网易云歌单相关数据（通过 Folia 平台能力与公开封面域名）。
+  - `https://music.163.com/`（仅歌曲详情接口）、`https://*.126.net/`（仅封面图片）：查询歌曲封面相关数据；所有请求都会校验协议与主机白名单，禁用重定向，并按流限制响应体大小（详情 256 KiB、封面 3 MiB），超限立即取消。
 
 ## 安装
 
@@ -98,13 +98,13 @@ node --check lyric.js
 node --test test/*.test.cjs
 ```
 
-当前测试基线：**205 项全部通过**（`node --test test/*.test.cjs`，约 1.5 秒）。
+当前测试基线：**215 项全部通过**（`node --test test/*.test.cjs`，约 1.5 秒）。
 
 已验证环境：Windows 11 + Folia 0.8.4（发布验证版）与 Folia 0.8.2（历史验证版），Node 22.23.2。
 
 ## 打包
 
-发布压缩包（`desktop-pet-v0.9.10.zip`）内只包含运行时文件、Three.js 及其许可证、预览图与说明文档；不包含 `test/`、`tools/`、`_research/`、`.git/`、`*.zip` 等开发文件。详见 [MARKET.md](MARKET.md)。
+发布压缩包（`desktop-pet-v0.9.11.zip`）内只包含运行时文件、Three.js 及其许可证、预览图与说明文档；不包含 `test/`、`tools/`、`_research/`、`.git/`、`*.zip` 等开发文件。详见 [MARKET.md](MARKET.md)。
 
 ## 双机同步与本地部署
 

@@ -44,6 +44,7 @@ test('黑胶封面链路：主进程复用封面缓存并经 preload 推给桌�
     'function syncPlaybackCover(snapshot)',
     'sendToPet(\'desktop-pet:cover\', payload)',
     'ipcMain.handle(\'desktop-pet:get-cover\', onIpcGetCover)',
+    'ipcMain.removeHandler(\'desktop-pet:get-cover\')',
     'petPlaybackCoverLastSentKey = \'\'',
     'cover: belongs ? playbackControlsCover.dataUrl : \'\'',
   ]) {
@@ -129,4 +130,206 @@ test('3D 噜噜固定右手持整圆封面盘：圆形铺满、无黑边、隐�
   assert.ok(pet3d.includes('function setCover(payload)') && pet3d.includes('model.setCover(payload)'), '3D 噜噜接收封面');
   assert.ok(!pet3d.includes('modelId'), '渲染器不再按 modelId 分支，只保留 3D 噜噜');
   assert.match(pet3d, /if \(model && typeof model\.dispose === 'function'\)[\s\S]*?model\.dispose\(\)/, '3D 销毁时应释放封面贴图');
+});
+
+test('不重启 Folia 连续启停两次：desktop-pet:get-cover 每次都能重新注册并读取当前封面', async () => {
+  const os = require('node:os');
+  const Module = require('node:module');
+  const { EventEmitter } = require('node:events');
+  const coverLib = require('../lib/cover-art.cjs');
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-pet-reload-cover-'));
+  const originalLoad = Module._load;
+  try {
+    const coverUrl = 'https://p1.music.126.net/reload-cover.jpg';
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+    const seed = new coverLib.CoverArtService({
+      cacheDir: path.join(dataDir, coverLib.CACHE_DIR_NAME),
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        text: async () => '',
+        arrayBuffer: async () => jpeg.buffer.slice(jpeg.byteOffset, jpeg.byteOffset + jpeg.byteLength),
+      }),
+    });
+    const seeded = await seed.resolve({ coverUrl });
+    assert.ok(seeded && seeded.dataUrl.startsWith('data:image/jpeg;base64,'), '测试前应已写入封面缓存');
+
+    const handlers = new Map();
+    const ipcMain = {
+      handle(channel, listener) {
+        if (handlers.has(channel)) {
+          throw new Error(`Attempted to register a second handler for '${channel}'`);
+        }
+        handlers.set(channel, listener);
+      },
+      removeHandler(channel) {
+        handlers.delete(channel);
+      },
+      on() {},
+      removeListener() {},
+    };
+
+    class FakeWebContents extends EventEmitter {
+      constructor() {
+        super();
+        this.messages = [];
+      }
+      send(channel, payload) {
+        this.messages.push({ channel, payload });
+      }
+      isLoading() {
+        return false;
+      }
+      isDestroyed() {
+        return false;
+      }
+      reload() {}
+      setWindowOpenHandler() {}
+    }
+
+    const windows = [];
+    class FakeBrowserWindow extends EventEmitter {
+      constructor(options = {}) {
+        super();
+        this.options = options;
+        this.bounds = {
+          x: Number(options.x) || 0,
+          y: Number(options.y) || 0,
+          width: Number(options.width) || 360,
+          height: Number(options.height) || 360,
+        };
+        this.webContents = new FakeWebContents();
+        this.destroyed = false;
+        this.visible = Boolean(options.show);
+        windows.push(this);
+      }
+      static getAllWindows() {
+        return windows.filter((win) => !win.destroyed);
+      }
+      isDestroyed() {
+        return this.destroyed;
+      }
+      destroy() {
+        this.destroyed = true;
+      }
+      getBounds() {
+        return { ...this.bounds };
+      }
+      setBounds(next) {
+        this.bounds = { ...this.bounds, ...next };
+      }
+      isVisible() {
+        return this.visible;
+      }
+      showInactive() {
+        this.visible = true;
+      }
+      show() {
+        this.visible = true;
+      }
+      hide() {
+        this.visible = false;
+      }
+      setIgnoreMouseEvents() {}
+      setAlwaysOnTop() {}
+      setVisibleOnAllWorkspaces() {}
+      setMenuBarVisibility() {}
+      setMenu() {}
+      focus() {}
+      moveTop() {}
+      setPosition() {}
+      setSize() {}
+      isMinimized() {
+        return false;
+      }
+      restore() {}
+      loadFile() {
+        return Promise.resolve();
+      }
+      loadURL() {
+        return Promise.resolve();
+      }
+    }
+
+    const display = {
+      id: 1,
+      workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+      bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+      scaleFactor: 1,
+    };
+    const electronMock = {
+      app: Object.assign(new EventEmitter(), { isPackaged: false }),
+      BrowserWindow: FakeBrowserWindow,
+      Menu: {
+        buildFromTemplate: () => ({ popup() {}, closePopup() {} }),
+        setApplicationMenu() {},
+      },
+      ipcMain,
+      screen: {
+        getAllDisplays: () => [display],
+        getPrimaryDisplay: () => display,
+        getDisplayMatching: () => display,
+        getCursorScreenPoint: () => ({ x: 100, y: 100 }),
+      },
+      dialog: {
+        showSaveDialog: async () => ({ canceled: true }),
+        showMessageBox: async () => ({ response: 0 }),
+      },
+      shell: { openExternal: async () => {} },
+    };
+    Module._load = function patchedLoad(request, parent, isMain) {
+      if (request === 'electron') return electronMock;
+      return originalLoad.apply(this, arguments);
+    };
+    const activate = require('../main.cjs');
+    const snapshot = {
+      state: 'playing',
+      position: 1,
+      duration: 10,
+      song: {
+        id: '190233',
+        name: '重新启用测试',
+        artists: [{ name: '歌手' }],
+        source: 'netease',
+        coverUrl,
+      },
+      lines: [],
+    };
+
+    const runCycle = async () => {
+      const startIndex = windows.length;
+      const disposeCallbacks = [];
+      const api = {
+        storage: { paths: { data: dataDir } },
+        log: { info() {}, warn() {}, error() {}, debug() {} },
+        runtime: { getPlaybackSnapshot: () => snapshot },
+        rpc: { send() {}, handle() {} },
+        onDispose(callback) {
+          disposeCallbacks.push(callback);
+        },
+      };
+      activate(api);
+      await new Promise((resolve) => setImmediate(resolve));
+      const petWindow = windows.slice(startIndex).find((win) => !win.destroyed);
+      assert.ok(petWindow, '启用后应创建桌宠窗口');
+      // 模拟 Folia 页面加载完成：ready-to-show 触发状态广播与封面同步。
+      petWindow.emit('ready-to-show');
+      const getCover = handlers.get('desktop-pet:get-cover');
+      assert.equal(typeof getCover, 'function', '启用后应注册 desktop-pet:get-cover');
+      const payload = getCover({ sender: petWindow.webContents });
+      assert.ok(
+        payload && String(payload.cover || '').startsWith('data:image/jpeg;base64,'),
+        'desktop-pet:get-cover 应能读到当前歌曲封面',
+      );
+      for (const callback of disposeCallbacks) callback();
+      assert.equal(handlers.has('desktop-pet:get-cover'), false, '停用后应移除 desktop-pet:get-cover');
+    };
+
+    await runCycle();
+    await runCycle();
+  } finally {
+    Module._load = originalLoad;
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
 });

@@ -1,6 +1,13 @@
 # 更新日志
 
-本文件记录「桌面宠物」模组的版本变更；当前最新版本为 **0.9.10**（歌单收藏结果本地 toast 提示 + 上架准备修复 + 形象精简批 + P1/P2 新能力批）。上架材料已就绪，公开仓库与 `v0.9.10` tag 已推送（送审 commit `5e5fdcd`），模组市场提交 issue 见仓库提交记录；本机版新增内容尚未提交 / 推送。
+本文件记录「桌面宠物」模组的版本变更；当前最新版本为 **0.9.11**（Folia 模组市场正式发布复审修复 + 0.9.10 之后的本地功能批）。本次复审处理了 `desktop-pet:get-cover` 停用清理与封面联网域名 / 重定向 / 流式大小限制两项，并补充回归测试；模组市场提交 issue #487 的版本字段更新为 `v0.9.11` 后等待 CI 复查。
+
+## 0.9.11 正式发布复审修复（2026-12-28）
+
+- **IPC 生命周期**：`main.cjs` 停用时同步移除 `desktop-pet:get-cover` 处理器，与相邻的状态 / 皮肤处理器清理保持一致，避免同一进程内再次启用时 Electron 拒绝重复注册；`test/vinyl-cover.test.cjs` 新增不重启 Folia 连续启停两次并从封面缓存读取当前封面的真实主进程回归测试。
+- **封面请求范围**：新增 `lib/cover-url.cjs` 白名单模块：歌曲详情仅允许 `https://music.163.com`，封面图片仅允许 `*.126.net` HTTPS；拒绝非声明域名、主机后缀混淆、URL 凭据、非标准端口、URL 片段与非法协议，`http://*.126.net` 校验主机后升级为 HTTPS。`lib/state.cjs` 优先读取宿主快照中的合规封面地址；`lib/cover-art.cjs` 所有请求改为 `redirect: 'manual'`，任何 3xx 跳转一律取消响应并拒绝。
+- **流式大小限制**：`lib/cover-art.cjs` 对详情 JSON（256 KiB）与封面图片（3 MiB）先检查 `Content-Length` 声明，超限在读取正文前取消；再通过 `ReadableStream` 分块累计实际字节数，超限立即 `reader.cancel()` 并中止请求，不再在完整读入主进程后才检查大小；缺少 `Content-Length` 的响应同样受流式上限约束。
+- **验证**：`test/cover-art.test.cjs`、`test/state.test.cjs`、`test/vinyl-cover.test.cjs` 覆盖非声明域名、后缀混淆、跨域 302、缺少 Content-Length 超限、声明超限与连续启停；全量 **215/215 通过**，运行时脚本 `node --check` 通过。
 
 ## 0.9.10 关闭到托盘 / 托盘恢复修复批（2026-12-27，版本号不变，仅本机版）
 

@@ -1,4 +1,4 @@
-# 模组市场上架材料（desktop-pet v0.9.10）
+# 模组市场上架材料（desktop-pet v0.9.11）
 
 本文件是提交到 [folium-compound](https://github.com/chthollyphile/folium-compound) 模组市场的操作手册与表单文案。表单模板以官方 `mod-submission.yml` 为准（标题 `[模组提交]`、标签 `mod-submission`）。
 
@@ -8,9 +8,9 @@
 | --- | --- |
 | 模组名称 | 桌面宠物 |
 | 模组 id | `desktop-pet` |
-| 当前版本 | `0.9.10` |
+| 当前版本 | `0.9.11` |
 | 源码仓库 | <https://github.com/homic99/desktop-pet> |
-| 版本 ref | `v0.9.10`（tag，指向发布 commit） |
+| 版本 ref | `v0.9.11`（tag，指向发布 commit） |
 | 模组目录 | 留空（仓库根目录即模组目录） |
 | 发布渠道 | 正式发布 / Release（可按维护者建议调整） |
 | 分类 | 界面与交互 / Interface（`interface`） |
@@ -22,7 +22,7 @@
 | 运行截图 | 提交 issue 时由本机 Folia 实机截取并直接拖入上传（只留在 issue，不进入仓库） |
 | 许可证文件 | `LICENSE`（MIT）；`vendor/three.LICENSE.txt`（Three.js r171，MIT） |
 
-> 仓库地址使用 `https://github.com/homic99/desktop-pet`。提交前必须确认该仓库已公开、已推送 `main` 与 `v0.9.10` tag；若最终仓库名不同，请同步修改 `mod.json` 的 `repository` / `bugs`、`README.md` 与本文件。
+> 仓库地址使用 `https://github.com/homic99/desktop-pet`。提交前必须确认该仓库已公开、已推送 `main` 与 `v0.9.11` tag；若最终仓库名不同，请同步修改 `mod.json` 的 `repository` / `bugs`、`README.md` 与本文件。
 
 ## 2. 提交 Issue 表单文案
 
@@ -49,7 +49,7 @@ https://github.com/homic99/desktop-pet
 ### 版本 / Version (tag or commit)
 
 ```text
-v0.9.10
+v0.9.11
 ```
 
 ### 模组目录 / Mod directory
@@ -109,7 +109,7 @@ MIT（见仓库 LICENSE；内置 Three.js r171 的 MIT 许可证见 vendor/three
 
 把实机运行截图直接拖进该输入框上传（必须是 GitHub 上传的图片，不接受外部链接）。截图要求：
 
-- 先重启 Folia，确认已加载本批修复后的 v0.9.10 文件；
+- 先重启 Folia，确认已加载本批修复后的 v0.9.11 文件；
 - 在 Folia 0.8.4 中打开「模组」页（或能看出 Folia 版本 / 界面的页面），同时让桌面宠物、迷你播放器或桌宠设置中心出现在画面内；
 - 用 `Win + Shift + S` 截取包含 Folia 窗口与桌宠的屏幕区域，检查没有露出私人账号信息后拖入上传。
 
@@ -130,17 +130,17 @@ MIT（见仓库 LICENSE；内置 Three.js r171 的 MIT 许可证见 vendor/three
 - [x] 第三方库 Three.js r171 已附带 `vendor/three.LICENSE.txt`；根目录 `LICENSE` 为 MIT。
 - [x] 权限、experimental、联网地址与隐私说明逐条写清；无麦克风权限。
 - [x] 无符号链接、无 `folium.sig.json`、无 `node_modules`；Git 提交已忽略 `_research/` 与 `_backup/` 等开发目录。
-- [x] 全量测试 205/205 通过（含新增 `test/playback-controls-p1-p2.test.cjs` 6 项）；运行时脚本 `node --check` 全部通过；仅含运行时文件、Three.js 及许可证、预览图与说明文档。
+- [x] 全量测试 215/215 通过（含复审新增的封面白名单、跨域跳转拒绝、流式超限取消与连续启停回归测试）；运行时脚本 `node --check` 全部通过；仅含运行时文件、Three.js 及许可证、预览图与说明文档。
 - [x] `README.md`、`CHANGELOG.md` 已清理过期版本说明与已删除功能文案（小核同学、噜噜 2D 回退、复制内置形象）。
-- [x] 公开仓库 `homic99/desktop-pet` 已推送 `main` 与 `v0.9.10` tag（送审 commit `5e5fdcd`；本批 P1/P2 改动尚未提交 / 推送）。
+- [x] 公开仓库 `homic99/desktop-pet` 已推送 `main` 与 `v0.9.11` tag（含 v0.9.10 之后全部本机功能与本次正式发布复审修复；送审 commit 见 `v0.9.11` tag）。
 - [x] 重启 Folia 后截取实机运行截图（Folia 0.8.4 模组页、桌宠设置中心与迷你播放器），提交 issue 时上传至「运行截图」框。
 
 ## 4. 提交步骤
 
-1. 确认 GitHub 仓库已公开并包含 `v0.9.10` tag：
+1. 确认 GitHub 仓库已公开并包含 `v0.9.11` tag：
    ```powershell
    git push -u origin main
-   git push origin v0.9.10
+   git push origin v0.9.11
    ```
 2. 打开官方提交表单：
    <https://github.com/chthollyphile/folium-compound/issues/new?template=mod-submission.yml>
@@ -166,4 +166,4 @@ MIT（见仓库 LICENSE；内置 Three.js r171 的 MIT 许可证见 vendor/three
 | 宿主兼容 | Folium 2 清单 + `contexts: ["main"]`；无上界 `folia` 约束；兼容 Folia 0.8.2 内置网易云与 0.8.3+ 社区音源模组（音源未就绪自动重探）。 |
 | 3D 失败兜底 | 内置噜噜固定为 3D，不再回退 2D；WebGL 不可用 / 初始化失败时显示「3D 加载失败 · 点击重试」，切到自定义形象再切回自动重试。 |
 | 辅助窗口崩溃恢复 | 设置中心 / 迷你播放器 / 歌词浮窗崩溃后限频自动重载（60 秒内最多 2 次），并清理定时器与状态。 |
-| 文件规模 | 远低于社区限制 300 文件 / 24MB（运行时 47 个文件、约 1.6MB，压缩后约 0.6MB）。 |
+| 文件规模 | 远低于社区限制 300 文件 / 24MB（运行时 48 个文件、约 1.6MB，压缩后约 0.6MB）。 |

@@ -128,7 +128,7 @@ test('阶段一接线：2D 弹跳 / 尘土与 3D 步态参数贯通，版本为�
   const pet3d = read('pet3d/pet3d.js');
   const mod = JSON.parse(read('mod.json'));
 
-  assert.equal(mod.version, '0.9.10', '版本号为当前发布版本');
+  assert.equal(mod.version, '0.9.11', '版本号为当前发布版本');
   assert.ok(main.includes('durationMs: roamState.duration') && main.includes('startedAt: roamState.startAt'), '主进程应广播步态时长与起始时间');
   assert.ok(main.includes('speed=${speed.toFixed(1)}'), '散步日志应记录实际速度');
   assert.ok(petJs.includes('function roamFor3D') && petJs.includes('elapsedMs'), '渲染层应把步态信息转发给 3D');
@@ -224,7 +224,7 @@ test('阶段二表现接线：2D 小跑弹跳 / 三粒尘土与 3D 步幅放大�
   const animCore = read('pet3d/anim-core.js');
   const mod = JSON.parse(read('mod.json'));
 
-  assert.equal(mod.version, '0.9.10', '版本号为当前发布版本');
+  assert.equal(mod.version, '0.9.11', '版本号为当前发布版本');
   assert.ok(petJs.includes("'is-jogging'") && petJs.includes("state.roam.mode === 'jog'"), '2D / 3D 应识别小跑模式');
   assert.ok(petJs.includes('const puffs = jogging ? 3 : 2;'), '2D 小跑每步应多散一粒尘土');
   assert.ok(petJs.includes('clampNumber(22500 / roamSpeed, 280, 900, 500)'), '2D 小跑步点应允许快至 0.28 秒');

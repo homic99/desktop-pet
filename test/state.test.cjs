@@ -69,3 +69,26 @@ test('未知状态安全回退', () => {
   assert.equal(result.position, 0);
   assert.equal(visualState(result), 'idle');
 });
+
+test('快照封面地址只保留声明范围内的 126.net HTTPS 链接', () => {
+  const fromSong = summarizeSnapshot({
+    song: { name: '晴天', coverUrl: 'http://p1.music.126.net/abc.jpg' },
+  });
+  assert.equal(fromSong.coverUrl, 'https://p1.music.126.net/abc.jpg');
+
+  const fromAlbum = summarizeSnapshot({
+    song: { name: '晴天', album: { name: '叶惠美', picUrl: 'https://p2.music.126.net/album.jpg' } },
+  });
+  assert.equal(fromAlbum.coverUrl, 'https://p2.music.126.net/album.jpg');
+
+  for (const coverUrl of [
+    'https://evil.example/cover.jpg',
+    'https://p1.music.126.net.evil.example/cover.jpg',
+    'https://music.163.com/cover.jpg',
+    'https://user:pass@p1.music.126.net/cover.jpg',
+    'ftp://p1.music.126.net/cover.jpg',
+  ]) {
+    const result = summarizeSnapshot({ song: { name: '晴天', coverUrl } });
+    assert.equal(result.coverUrl, '', `快照不应透传非声明封面地址：${coverUrl}`);
+  }
+});
